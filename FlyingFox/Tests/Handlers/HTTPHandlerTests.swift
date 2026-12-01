@@ -177,6 +177,9 @@ struct HTTPHandlerTests {
             FileHTTPHandler.makeContentType(for: "fish.webp") == "image/webp"
         )
         #expect(
+            FileHTTPHandler.makeContentType(for: "fish.avif") == "image/avif"
+        )
+        #expect(
             FileHTTPHandler.makeContentType(for: "fish.jp2") == "image/jp2"
         )
         #expect(

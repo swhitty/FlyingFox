@@ -110,6 +110,8 @@ public struct FileHTTPHandler: HTTPHandler {
             return "application/wasm"
         case "webp":
             return "image/webp"
+        case "avif":
+            return "image/avif"
         case "jp2":
             return "image/jp2"
         case "properties":
