@@ -131,12 +131,13 @@ public final actor HTTPServer {
 
     func prepareListeningSocket() async throws -> AsyncSocket {
         do {
-            // Listen before preparing the pool: only run() releases a prepared
-            // pool's event queue, which a failed bind would otherwise leave open.
+            // Prepare the pool last: only run() releases a prepared pool's
+            // event queue, which any earlier failure would otherwise leave open.
             let socket = try makeSocketAndListen()
             do {
+                let asyncSocket = try AsyncSocket(socket: socket, pool: config.pool)
                 try await config.pool.prepare()
-                return try AsyncSocket(socket: socket, pool: config.pool)
+                return asyncSocket
             } catch {
                 try? socket.close()
                 throw error
@@ -186,11 +187,12 @@ public final actor HTTPServer {
             try socket.setValue(true, for: .noSIGPIPE)
             #endif
             try socket.bind(to: config.address)
-            try socket.listen()
         } catch {
             try? socket.close()
             throw error
         }
+        // closes the socket itself when it fails
+        try socket.listen()
         logger.logListening(on: socket)
         return socket
     }
