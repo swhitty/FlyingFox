@@ -131,10 +131,13 @@ public final actor HTTPServer {
 
     func prepareListeningSocket() async throws -> AsyncSocket {
         do {
-            try await config.pool.prepare()
+            // Prepare the pool last: only run() releases a prepared pool's
+            // event queue, which any earlier failure would otherwise leave open.
             let socket = try makeSocketAndListen()
             do {
-                return try AsyncSocket(socket: socket, pool: config.pool)
+                let asyncSocket = try AsyncSocket(socket: socket, pool: config.pool)
+                try await config.pool.prepare()
+                return asyncSocket
             } catch {
                 try? socket.close()
                 throw error
@@ -171,19 +174,24 @@ public final actor HTTPServer {
 
     func makeSocketAndListen() throws -> Socket {
         let socket = try Socket(domain: Int32(type(of: config.address).family))
+        do {
+            #if canImport(WinSDK)
+            if config.address.family != AF_UNIX {
+                try socket.setValue(true, for: .exclusiveLocalAddressReuse)
+            }
+            #else
+            try socket.setValue(true, for: .localAddressReuse)
+            #endif
 
-        #if canImport(WinSDK)
-        if config.address.family != AF_UNIX {
-            try socket.setValue(true, for: .exclusiveLocalAddressReuse)
+            #if canImport(Darwin)
+            try socket.setValue(true, for: .noSIGPIPE)
+            #endif
+            try socket.bind(to: config.address)
+        } catch {
+            try? socket.close()
+            throw error
         }
-        #else
-        try socket.setValue(true, for: .localAddressReuse)
-        #endif
-
-        #if canImport(Darwin)
-        try socket.setValue(true, for: .noSIGPIPE)
-        #endif
-        try socket.bind(to: config.address)
+        // closes the socket itself when it fails
         try socket.listen()
         logger.logListening(on: socket)
         return socket

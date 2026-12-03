@@ -725,6 +725,22 @@ actor HTTPServerTests {
     }
 
     @Test
+    func run_DoesNotPreparePool_WhenPortIsInUse() async throws {
+        let server = HTTPServer.make()
+        let port = try await startServerWithPort(server)
+
+        let pool = PrepareCountingPool()
+        var config = HTTPServer.Configuration(port: port)
+        config.pool = pool
+        let other = HTTPServer(config: config)
+        await #expect(throws: SocketError.self) {
+            try await other.run()
+        }
+
+        #expect(pool.prepareCount == 0)
+    }
+
+    @Test
     func waitUntilListing_ThrowsBindError_WhenRunHasAlreadyFailed() async throws {
         let server = HTTPServer.make()
         let port = try await startServerWithPort(server)
@@ -899,5 +915,21 @@ private final class ErrorRecordingLogger: Logging {
     func logCritical(_ critical: @autoclosure () -> String) {
         let message = critical()
         recorded.withLock { $0.append("critical: \(message)") }
+    }
+}
+
+private final class PrepareCountingPool: AsyncSocketPool {
+    private let count = Mutex(0)
+
+    var prepareCount: Int { count.copy() }
+
+    func prepare() async throws {
+        count.withLock { $0 += 1 }
+    }
+
+    func run() async throws { }
+
+    func suspendSocket(_ socket: Socket, untilReadyFor events: Socket.Events) async throws {
+        throw SocketError.disconnected
     }
 }
