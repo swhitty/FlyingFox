@@ -187,12 +187,11 @@ public final actor HTTPServer {
             try socket.setValue(true, for: .noSIGPIPE)
             #endif
             try socket.bind(to: config.address)
+            try socket.listen()
         } catch {
             try? socket.close()
             throw error
         }
-        // closes the socket itself when it fails
-        try socket.listen()
         logger.logListening(on: socket)
         return socket
     }

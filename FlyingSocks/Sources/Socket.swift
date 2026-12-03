@@ -181,9 +181,7 @@ public struct Socket: Sendable, Hashable {
 
     public func listen(maxPendingConnection: Int32 = SOMAXCONN) throws {
         if Socket.listen(file.rawValue, maxPendingConnection) == -1 {
-            let error = SocketError.makeFailed("Listen")
-            try close()
-            throw error
+            throw SocketError.makeFailed("Listen")
         }
     }
 
