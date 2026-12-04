@@ -564,6 +564,39 @@ actor HTTPServerTests {
         try? await socket.close()
     }
 
+    @Test
+    func server_ConfiguresListeningSocket() async throws {
+        let calls = Mutex(0)
+        var config = HTTPServer.Configuration(address: .inet(port: 0), logger: .disabled)
+        config.configureListeningSocket = { socket in
+            try socket.setValue(true, for: BoolSocketOption(name: SO_KEEPALIVE))
+            calls.withLock { $0 += 1 }
+        }
+        let server = HTTPServer(config: config)
+        _ = try await startServerWithPort(server)
+
+        #expect(calls.copy() == 1)
+        let listening = try #require(await server.state?.socket)
+        #expect(try listening.socket.getValue(for: BoolSocketOption(name: SO_KEEPALIVE)))
+    }
+
+    @Test
+    func run_Throws_WhenConfigureListeningSocketThrows() async throws {
+        var config = HTTPServer.Configuration(address: .inet(port: 0), logger: .disabled)
+        config.configureListeningSocket = { _ in
+            throw SocketError.unsupportedAddress
+        }
+        let server = HTTPServer(config: config)
+
+        await #expect(throws: SocketError.unsupportedAddress) {
+            try await server.run()
+        }
+        await #expect(throws: SocketError.unsupportedAddress) {
+            try await server.waitUntilListening(timeout: 1)
+        }
+        #expect(await server.state == nil)
+    }
+
     #if !canImport(WinSDK)
     // FIXME: This test fails non-deterministically on Windows
     @Test
