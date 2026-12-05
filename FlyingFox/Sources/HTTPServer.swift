@@ -186,6 +186,7 @@ public final actor HTTPServer {
             #if canImport(Darwin)
             try socket.setValue(true, for: .noSIGPIPE)
             #endif
+            try config.configureListeningSocket?(socket)
             try socket.bind(to: config.address)
         } catch {
             try? socket.close()

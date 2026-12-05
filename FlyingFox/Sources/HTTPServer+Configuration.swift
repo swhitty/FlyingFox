@@ -45,6 +45,10 @@ public extension HTTPServer {
         public var webSocketMaxFrameSize: Int
         public var pool: any AsyncSocketPool
         public var logger: any Logging
+        /// Called with the listening socket after the server has set its own options and
+        /// before it binds, to set others, such as `SO_BINDTODEVICE` on Linux. An error it
+        /// throws closes the socket and is thrown by `run()`.
+        public var configureListeningSocket: (@Sendable (Socket) throws -> Void)?
 
         public init(address: some SocketAddress,
                     timeout: TimeInterval = 15,
@@ -52,7 +56,8 @@ public extension HTTPServer {
                     sharedRequestReplaySize: Int = 2_097_152,
                     webSocketMaxFrameSize: Int = 16_777_216,
                     pool: any AsyncSocketPool = HTTPServer.defaultPool(),
-                    logger: any Logging = HTTPServer.defaultLogger()) {
+                    logger: any Logging = HTTPServer.defaultLogger(),
+                    configureListeningSocket: (@Sendable (Socket) throws -> Void)? = nil) {
             self.address = address
             self.timeout = timeout
             self.sharedRequestBufferSize = sharedRequestBufferSize
@@ -60,6 +65,7 @@ public extension HTTPServer {
             self.webSocketMaxFrameSize = webSocketMaxFrameSize
             self.pool = pool
             self.logger = logger
+            self.configureListeningSocket = configureListeningSocket
         }
     }
 }
