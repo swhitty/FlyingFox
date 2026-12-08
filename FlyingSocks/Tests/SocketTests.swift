@@ -286,6 +286,18 @@ struct SocketTests {
     }
 
     @Test
+    func socketListen_LeavesSocketOpen_WhenListenFails() throws {
+        // datagram sockets do not support listen()
+        let socket = try Socket(domain: AF_INET, type: .datagram)
+        #expect(throws: SocketError.self) {
+            try socket.listen()
+        }
+        #expect(throws: Never.self) {
+            try socket.close()
+        }
+    }
+
+    @Test
     func socketBind_ToINET() throws {
         let socket = try Socket(domain: AF_INET, type: .stream)
         try socket.setValue(true, for: .localAddressReuse)
