@@ -169,9 +169,25 @@ struct HTTPConnectionTests {
         try await s2.writeString("pong")
         #expect(try await s2.readString(length: 4) == "pong")
 
+        // the client closing ends the tunnel's bytes rather than throwing into the handler
         try await s2.close()
         try await task.value
         try await s1.close()
+    }
+
+    @Test
+    func connectionTunnel_SetsSocketOptions() async throws {
+        let (s1, s2) = try await AsyncSocket.makePair()
+
+        let connection = HTTPConnection(socket: s1)
+        try await s2.writeString("CONNECT / HTTP/1.1\r\nHost: example:17221\r\n\r\n")
+        _ = try await connection.requests.first()
+
+        try await connection.sendResponse(HTTPResponse(tunnel: SendBufferTunnelHandler(size: 65536)))
+        #expect(try s1.socket.getValue(for: .sendBufferSize) >= 65536)
+
+        try await s1.close()
+        try await s2.close()
     }
 
     @Test
@@ -357,14 +373,19 @@ extension HTTPRequest {
 
 /// Writes back what the client sends until it closes.
 private struct EchoTunnelHandler: HTTPTunnelHandler {
-    func handleTunnel(bytes: some AsyncBufferedSequence<UInt8>, socket: AsyncSocket) async throws {
-        var iterator = bytes.makeAsyncIterator()
-        do {
-            while let buffer = try await iterator.nextBuffer(suggested: 64) {
-                try await socket.write(Data(buffer))
-            }
-        } catch SocketError.disconnected {
-            // the client has gone
+    func handleTunnel(_ tunnel: HTTPTunnel) async throws {
+        var iterator = tunnel.bytes.makeAsyncIterator()
+        while let buffer = try await iterator.nextBuffer(suggested: 64) {
+            try await tunnel.write(Data(buffer))
         }
+    }
+}
+
+/// Sets the connection's send buffer size, then returns.
+private struct SendBufferTunnelHandler: HTTPTunnelHandler {
+    var size: Int32
+
+    func handleTunnel(_ tunnel: HTTPTunnel) async throws {
+        try tunnel.setValue(size, for: .sendBufferSize)
     }
 }

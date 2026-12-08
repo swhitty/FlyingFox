@@ -98,8 +98,9 @@ struct HTTPConnection: Sendable {
         logger.logSwitchProtocol(self, to: "tunnel")
         await requests.complete()
         // the connection-wide buffered stream, so bytes already read past the request reach
-        // the handler first
-        try await handler.handleTunnel(bytes: bytes, socket: socket)
+        // the handler first. The handler never sees the socket itself, so the connection
+        // alone reads from and closes it.
+        try await handler.handleTunnel(HTTPTunnel(socket: socket, bytes: bytes))
     }
 
     func switchToWebSocket(with handler: some WSHandler, response: Data) async throws {

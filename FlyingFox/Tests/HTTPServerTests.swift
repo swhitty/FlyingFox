@@ -374,6 +374,30 @@ actor HTTPServerTests {
         try? await socket.close()
     }
 
+    @Test
+    func tunnelHandlerReturns_ServerClosesConnection() async throws {
+        let server = HTTPServer.make { _ in
+            HTTPResponse(tunnel: ByeTunnelHandler())
+        }
+        let port = try await startServerWithPort(server)
+
+        let socket = try await AsyncSocket.connected(to: .inet(ip4: "127.0.0.1", port: port))
+        try await socket.writeString("CONNECT example:17221 HTTP/1.1\r\nHost: example:17221\r\n\r\n")
+
+        // reads until the server closes the connection
+        var received = [UInt8]()
+        do {
+            while true {
+                received += try await socket.read(atMost: 1024)
+            }
+        } catch SocketError.disconnected {
+        }
+        let response = String(decoding: received, as: UTF8.self)
+        #expect(response.hasPrefix("HTTP/1.1 200 OK\r\n"))
+        #expect(response.hasSuffix("\r\n\r\nbye"))
+        try? await socket.close()
+    }
+
     static func isIMFFixdate(_ value: String?) -> Bool {
         guard let value else { return false }
         let pattern = #"^(Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d{2} (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4} \d{2}:\d{2}:\d{2} GMT$"#
@@ -964,5 +988,12 @@ private final class PrepareCountingPool: AsyncSocketPool {
 
     func suspendSocket(_ socket: Socket, untilReadyFor events: Socket.Events) async throws {
         throw SocketError.disconnected
+    }
+}
+
+/// Writes "bye" and returns, leaving the server to close the connection.
+private struct ByeTunnelHandler: HTTPTunnelHandler {
+    func handleTunnel(_ tunnel: HTTPTunnel) async throws {
+        try await tunnel.write(Data("bye".utf8))
     }
 }
