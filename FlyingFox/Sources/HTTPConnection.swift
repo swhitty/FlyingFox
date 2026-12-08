@@ -87,37 +87,21 @@ struct HTTPConnection: Sendable {
                 }
             }
         case .webSocket(let handler):
-            try await switchToWebSocket(with: handler, response: header)
+            let tunnel = WSTunnelHandler(handler: handler, maxFrameSize: webSocketMaxFrameSize)
+            try await switchToTunnel(with: tunnel, response: header, protocol: "websocket")
         case .tunnel(let handler):
-            try await switchToTunnel(with: handler, response: header)
+            try await switchToTunnel(with: handler, response: header, protocol: "tunnel")
         }
     }
 
-    func switchToTunnel(with handler: some HTTPTunnelHandler, response: Data) async throws {
+    func switchToTunnel(with handler: some HTTPTunnelHandler, response: Data, protocol name: String) async throws {
         try await socket.write(response)
-        logger.logSwitchProtocol(self, to: "tunnel")
+        logger.logSwitchProtocol(self, to: name)
         await requests.complete()
         // the connection-wide buffered stream, so bytes already read past the request reach
         // the handler first. The handler never sees the socket itself, so the connection
         // alone reads from and closes it.
         try await handler.handleTunnel(HTTPTunnel(socket: socket, bytes: bytes))
-    }
-
-    func switchToWebSocket(with handler: some WSHandler, response: Data) async throws {
-        // Reuse the connection-wide buffered stream so any bytes already
-        // pulled past the upgrade request remain available to the WS framer.
-        // Client frames must be masked (RFC 6455 §5.1) and no larger than
-        // webSocketMaxFrameSize; a frame that is not fails the stream.
-        // MessageFrameWSHandler responds with a 1002 or 1009 close frame;
-        // custom handlers own their error handling.
-        let client = AsyncThrowingStream.decodingClientFrames(from: bytes, maxPayloadSize: webSocketMaxFrameSize)
-        let server = try await handler.makeFrames(for: client)
-        try await socket.write(response)
-        logger.logSwitchProtocol(self, to: "websocket")
-        await requests.complete()
-        for await frame in server {
-            try await socket.write(WSFrameEncoder.encodeFrame(frame))
-        }
     }
 
     func close() async throws {
