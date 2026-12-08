@@ -147,6 +147,50 @@ struct HTTPConnectionTests {
     }
 
     @Test
+    func connectionTunnel_ReceivesBytesSentWithTheRequest() async throws {
+        let (s1, s2) = try await AsyncSocket.makePair()
+
+        let connection = HTTPConnection(socket: s1)
+        // the client sends its first bytes before the response, as an APC may
+        try await s2.writeString("CONNECT / HTTP/1.1\r\nHost: example:17221\r\n\r\nping")
+        let request = try await connection.requests.first()
+        #expect(request.method == .CONNECT)
+
+        let task = Task {
+            try await connection.sendResponse(HTTPResponse(tunnel: EchoTunnelHandler()))
+        }
+        // the head has a Date but no Content-Length or Transfer-Encoding (RFC 9110 Section 9.3.6)
+        let response = try await s2.readString(length: 56)
+        let expected = #"""
+        ^HTTP/1\.1 200 OK\r\nDate: [A-Za-z]{3}, \d{2} [A-Za-z]{3} \d{4} \d{2}:\d{2}:\d{2} GMT\r\n\r\n$
+        """#
+        #expect(response.range(of: expected, options: .regularExpression) != nil)
+        #expect(try await s2.readString(length: 4) == "ping")
+        try await s2.writeString("pong")
+        #expect(try await s2.readString(length: 4) == "pong")
+
+        // the client closing ends the tunnel's bytes rather than throwing into the handler
+        try await s2.close()
+        try await task.value
+        try await s1.close()
+    }
+
+    @Test
+    func connectionTunnel_SetsSocketOptions() async throws {
+        let (s1, s2) = try await AsyncSocket.makePair()
+
+        let connection = HTTPConnection(socket: s1)
+        try await s2.writeString("CONNECT / HTTP/1.1\r\nHost: example:17221\r\n\r\n")
+        _ = try await connection.requests.first()
+
+        try await connection.sendResponse(HTTPResponse(tunnel: SendBufferTunnelHandler(size: 65536)))
+        #expect(try s1.socket.getValue(for: .sendBufferSize) >= 65536)
+
+        try await s1.close()
+        try await s2.close()
+    }
+
+    @Test
     func connectionDisconnects_WhenErrorIsReceived() async throws {
         let (s1, s2) = try await AsyncSocket.makePair()
 
@@ -324,5 +368,24 @@ extension HTTPRequest {
                lhs.query == rhs.query &&
                lhs.headers == rhs.headers &&
                lhsData == rhsData
+    }
+}
+
+/// Writes back what the client sends until it closes.
+private struct EchoTunnelHandler: HTTPTunnelHandler {
+    func handleTunnel(_ tunnel: HTTPTunnel) async throws {
+        var iterator = tunnel.bytes.makeAsyncIterator()
+        while let buffer = try await iterator.nextBuffer(suggested: 64) {
+            try await tunnel.write(Data(buffer))
+        }
+    }
+}
+
+/// Sets the connection's send buffer size, then returns.
+private struct SendBufferTunnelHandler: HTTPTunnelHandler {
+    var size: Int32
+
+    func handleTunnel(_ tunnel: HTTPTunnel) async throws {
+        try tunnel.setValue(size, for: .sendBufferSize)
     }
 }
