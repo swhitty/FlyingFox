@@ -40,12 +40,13 @@ public final actor HTTPServer {
     private let config: Configuration
     /// Accepted connections share the listening address's family, so this is fixed for the server's lifetime.
     private let isTCP: Bool
-    private var handlers: RoutedHTTPHandler
+    /// Read by each request off the actor; appendRoute() still runs on it.
+    private let handlers: Mutex<RoutedHTTPHandler>
 
     init(config: Configuration, handler: RoutedHTTPHandler) {
         self.config = config
         self.isTCP = config.address.isIP
-        self.handlers = Self.makeRootHandler(to: handler)
+        self.handlers = Mutex(Self.makeRootHandler(to: handler))
     }
 
     public init(config: Configuration, handler: (any HTTPHandler)? = nil) {
@@ -64,7 +65,7 @@ public final actor HTTPServer {
             logger: logger
         )
         self.isTCP = address.isIP
-        self.handlers = Self.makeRootHandler(to: handler)
+        self.handlers = Mutex(Self.makeRootHandler(to: handler))
     }
 
     public var listeningAddress: Socket.Address? {
@@ -72,25 +73,25 @@ public final actor HTTPServer {
     }
 
     public func appendRoute(_ route: HTTPRoute, to handler: some HTTPHandler) {
-        handlers.appendRoute(route, to: handler)
+        handlers.withLock { $0.appendRoute(route, to: handler) }
     }
 
     public func appendRoute(_ route: HTTPRoute, handler: @Sendable @escaping (HTTPRequest) async throws -> HTTPResponse) {
-        handlers.appendRoute(route, handler: handler)
+        handlers.withLock { $0.appendRoute(route, handler: handler) }
     }
 
     public func appendRoute<each P: HTTPRouteParameterValue>(
         _ route: HTTPRoute,
         handler: @Sendable @escaping (HTTPRequest, repeat each P) async throws -> HTTPResponse
     ) {
-        handlers.appendRoute(route, handler: handler)
+        handlers.withLock { $0.appendRoute(route, handler: handler) }
     }
 
     public func appendRoute<each P: HTTPRouteParameterValue>(
         _ route: HTTPRoute,
         handler: @Sendable @escaping (repeat each P) async throws -> HTTPResponse
     ) {
-        handlers.appendRoute(route, handler: handler)
+        handlers.withLock { $0.appendRoute(route, handler: handler) }
     }
 
     public func run() async throws {
@@ -156,7 +157,7 @@ public final actor HTTPServer {
         didSet { isListeningDidUpdate(from: oldValue != nil ) }
     }
 
-    private var logger: any Logging { config.logger }
+    private nonisolated var logger: any Logging { config.logger }
 
     /// Stops the server by closing the listening socket and waiting for all connections to disconnect.
     /// - Parameter timeout: Seconds to allow for connections to close before server task is cancelled.
@@ -251,7 +252,7 @@ public final actor HTTPServer {
         throw SocketError.disconnected
     }
 
-    private func makeConnection(socket: AsyncSocket) -> HTTPConnection {
+    private nonisolated func makeConnection(socket: AsyncSocket) -> HTTPConnection {
         configureAcceptedSocket(socket.socket)
         return HTTPConnection(
             socket: socket,
@@ -262,7 +263,7 @@ public final actor HTTPServer {
     }
 
     /// Applies options to the socket of each accepted connection.
-    private func configureAcceptedSocket(_ socket: Socket) {
+    private nonisolated func configureAcceptedSocket(_ socket: Socket) {
         if isTCP {
             // A response or WebSocket frame written in more than one piece would otherwise wait
             // for the client's delayed ACK (Nagle's algorithm), commonly 40 ms.
@@ -274,11 +275,17 @@ public final actor HTTPServer {
         }
     }
 
-    private(set) var connections: Set<HTTPConnection> = []
+    /// Connections in progress. Each connection runs off the actor, so the set is shared through a lock.
+    private let activeConnections = Mutex<Set<HTTPConnection>>([])
 
-    private func handleConnection(_ connection: HTTPConnection) async {
+    var connections: Set<HTTPConnection> {
+        activeConnections.withLock { $0 }
+    }
+
+    // Runs off the actor, so connections and their requests are handled in parallel.
+    private nonisolated func handleConnection(_ connection: HTTPConnection) async {
         logger.logOpenConnection(connection)
-        connections.insert(connection)
+        activeConnections.withLock { _ = $0.insert(connection) }
         do {
             for try await request in connection.requests {
                 logger.logRequest(request, on: connection)
@@ -292,12 +299,12 @@ public final actor HTTPServer {
             // framing errors, but a 400 response would be more informative.
             logger.logError(error, on: connection)
         }
-        connections.remove(connection)
+        activeConnections.withLock { _ = $0.remove(connection) }
         try? await connection.close()
         logger.logCloseConnection(connection)
     }
 
-    func handleRequest(_ request: HTTPRequest) async -> HTTPResponse {
+    nonisolated func handleRequest(_ request: HTTPRequest) async -> HTTPResponse {
         var response = await handleRequest(request, timeout: config.timeout)
         // Echo the request's Connection header on keep-alive responses, but only
         // if the handler did not set its own (e.g. WebSocket upgrade → "upgrade").
@@ -307,10 +314,11 @@ public final actor HTTPServer {
         return response
     }
 
-    func handleRequest(_ request: HTTPRequest, timeout: TimeInterval) async -> HTTPResponse {
+    nonisolated func handleRequest(_ request: HTTPRequest, timeout: TimeInterval) async -> HTTPResponse {
+        let handlers = handlers.withLock { $0 }
         do {
             // a handler still running at the deadline is cancelled; its error becomes a 500
-            return try await withDeadline(in: timeout) { [handlers] in
+            return try await withDeadline(in: timeout) {
                 try await handlers.handleRequest(request)
             }
         } catch is HTTPUnhandledError {
@@ -383,7 +391,7 @@ public extension HTTPServer {
         to handler: some HTTPHandler
     ) {
         let route = HTTPRoute(methods: methods, path: path)
-        handlers.appendRoute(route, to: handler)
+        handlers.withLock { $0.appendRoute(route, to: handler) }
     }
 
     func appendRoute(
@@ -392,7 +400,7 @@ public extension HTTPServer {
         handler: @Sendable @escaping (HTTPRequest) async throws -> HTTPResponse
     ) {
         let route = HTTPRoute(methods: methods, path: path)
-        handlers.appendRoute(route, handler: handler)
+        handlers.withLock { $0.appendRoute(route, handler: handler) }
     }
 }
 
