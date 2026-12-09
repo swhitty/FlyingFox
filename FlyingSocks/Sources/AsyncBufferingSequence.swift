@@ -96,10 +96,29 @@ extension AsyncBufferingSequence {
             return slice
         }
 
+        /// Calls `body` with the buffered elements, refilling the buffer until `body` returns a
+        /// result along with the number of elements it consumed. At the end of the base sequence
+        /// `body` is called once more with `isComplete` true; if it still returns nil, so does `scan`.
+        func scan<T: Sendable>(
+            _ body: @Sendable (_ buffer: ArraySlice<Element>, _ isComplete: Bool) throws -> (consumed: Int, result: T)?
+        ) async throws -> T? {
+            while true {
+                if let (count, result) = try body(buffer[consumed...], false) {
+                    consumed += count
+                    return result
+                }
+                if try await refill(suggested: suggestedBufferSize, keepingAvailable: true) == false {
+                    guard let (count, result) = try body(buffer[consumed...], true) else { return nil }
+                    consumed += count
+                    return result
+                }
+            }
+        }
+
         // Returns true when bytes were pulled into the buffer, false at EOF.
         // The iterator is stored `Disconnected` so it can be taken out of the actor
         // and its mutating async `nextBuffer` called away from the actor's isolation.
-        private func refill(suggested count: Int) async throws -> Bool {
+        private func refill(suggested count: Int, keepingAvailable: Bool = false) async throws -> Bool {
             guard let stored = iterator.take() else { return false }
             var iter = stored.consume()
             let chunk: [Element]?
@@ -113,9 +132,31 @@ extension AsyncBufferingSequence {
                 return false   // EOF, iterator stays nil
             }
             iterator = Disconnected(iter)
-            buffer = chunk
+            if keepingAvailable && available > 0 {
+                buffer.removeFirst(consumed)
+                buffer.append(contentsOf: chunk)
+            } else {
+                buffer = chunk
+            }
             consumed = 0
             return true
         }
+    }
+}
+
+/// A byte sequence whose buffered bytes can be scanned in place, without reading them one at a time.
+package protocol AsyncBufferScanning: Sendable {
+    /// Calls `body` with the buffered bytes until it returns a result and the number of bytes it consumed.
+    /// See `AsyncBufferingSequence.Storage.scan(_:)`.
+    func scanBuffer<T: Sendable>(
+        _ body: @Sendable (_ buffer: ArraySlice<UInt8>, _ isComplete: Bool) throws -> (consumed: Int, result: T)?
+    ) async throws -> T?
+}
+
+extension AsyncBufferingSequence: AsyncBufferScanning where Base.Element == UInt8 {
+    package func scanBuffer<T: Sendable>(
+        _ body: @Sendable (_ buffer: ArraySlice<UInt8>, _ isComplete: Bool) throws -> (consumed: Int, result: T)?
+    ) async throws -> T? {
+        try await storage.scan(body)
     }
 }
