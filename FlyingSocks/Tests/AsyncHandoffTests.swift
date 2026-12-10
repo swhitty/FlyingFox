@@ -32,6 +32,9 @@
 import FlyingSocks
 import Foundation
 import Testing
+#if !canImport(Darwin)
+import Synchronization
+#endif
 
 struct AsyncHandoffTests {
 

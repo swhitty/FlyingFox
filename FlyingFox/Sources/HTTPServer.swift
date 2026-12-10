@@ -34,6 +34,9 @@ import Foundation
 #if canImport(WinSDK)
 import WinSDK.WinSock2
 #endif
+#if !canImport(Darwin)
+import Synchronization
+#endif
 
 public final actor HTTPServer {
 

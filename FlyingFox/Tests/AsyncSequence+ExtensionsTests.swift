@@ -30,6 +30,7 @@
 //
 
 @testable import FlyingFox
+import Foundation
 import FlyingSocks
 import Testing
 

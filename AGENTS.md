@@ -73,7 +73,13 @@ What this means in practice:
 
 - Store a `Mutex` in a `let`. `Synchronization.Mutex` can't be a `var`.
 - Only `withLock` and `copy()` are available on every platform. Don't add API that only the backport has.
-- A file that uses `Mutex` from `@inlinable` code must import `Synchronization` wherever the typealias applies (see `IdentifiableContinuation.swift`).
+- Every file that uses `Mutex` must import `Synchronization` off Darwin, because `MemberImportVisibility` hides `withLock` and `init` otherwise. macOS builds don't catch a missing import; only Linux and Windows do:
+
+  ```swift
+  #if !canImport(Darwin)
+  import Synchronization
+  #endif
+  ```
 
 ### `Disconnected`
 

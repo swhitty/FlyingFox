@@ -29,6 +29,10 @@
 //  SOFTWARE.
 //
 
+#if !canImport(Darwin)
+import Synchronization
+#endif
+
 package struct AsyncBufferedEmptySequence<Element: Sendable>: Sendable, AsyncBufferedSequence {
 
     private let completeImmediately: Bool
