@@ -82,7 +82,7 @@ public func makeEventQueuePool(maxEvents limit: Int = 20) -> any AsyncSocketPool
 
 public extension AsyncSocketPool where Self == SocketPool<Poll> {
 
-    static func make(maxEvents limit: Int = 20, logger: some Logging = .disabled) -> some AsyncSocketPool {
+    static func make(maxEvents limit: Int = 256, logger: some Logging = .disabled) -> some AsyncSocketPool {
     #if canImport(Darwin)
         return .kQueue(maxEvents: limit, logger: logger)
     #elseif canImport(CSystemLinux)

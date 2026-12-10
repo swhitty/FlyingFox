@@ -33,7 +33,7 @@
 import Darwin
 
 public extension AsyncSocketPool where Self == SocketPool<kQueue> {
-    static func kQueue(maxEvents limit: Int = 20, logger: some Logging = .disabled) -> SocketPool<kQueue> {
+    static func kQueue(maxEvents limit: Int = 256, logger: some Logging = .disabled) -> SocketPool<kQueue> {
         .init(maxEvents: limit, logger: logger)
     }
 
