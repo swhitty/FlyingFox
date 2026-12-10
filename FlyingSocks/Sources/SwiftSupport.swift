@@ -29,6 +29,6 @@
 //  SOFTWARE.
 //
 
-#if compiler(<6.0)
-#warning("FlyingFox will soon remove support for Swift 5.10")
+#if compiler(<6.2)
+#warning("FlyingFox requires Swift 6.2 or later")
 #endif

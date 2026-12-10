@@ -36,7 +36,6 @@ public protocol AsyncBufferedSequence<Element>: AsyncSequence, Sendable where As
 
 // Iterators are taken out of an actor and advanced with the nonisolated `nextBuffer`,
 // so their conformance must not be isolated to a global actor (SendableMetatype).
-#if compiler(>=6.2)
 public protocol AsyncBufferedIteratorProtocol<Element>: AsyncIteratorProtocol, SendableMetatype {
     // Buffered elements are returned in this collection type
     associatedtype Buffer: Collection where Buffer.Element == Element
@@ -46,17 +45,6 @@ public protocol AsyncBufferedIteratorProtocol<Element>: AsyncIteratorProtocol, S
     /// - Returns: Collection with between 1 and the number elements that was requested. Nil is returned if the sequence has ended.
     mutating func nextBuffer(suggested count: Int) async throws -> Buffer?
 }
-#else
-public protocol AsyncBufferedIteratorProtocol<Element>: AsyncIteratorProtocol {
-    // Buffered elements are returned in this collection type
-    associatedtype Buffer: Collection where Buffer.Element == Element
-
-    /// Retrieves available elements from the buffer. Suspends if 0 elements are available.
-    /// - Parameter count: The suggested number of elements to return
-    /// - Returns: Collection with between 1 and the number elements that was requested. Nil is returned if the sequence has ended.
-    mutating func nextBuffer(suggested count: Int) async throws -> Buffer?
-}
-#endif
 
 extension AsyncBufferedIteratorProtocol where Element: Sendable {
 

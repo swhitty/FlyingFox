@@ -29,7 +29,7 @@
 //  SOFTWARE.
 //
 
-#if !canImport(Darwin) && compiler(>=6.1)
+#if !canImport(Darwin)
 import Synchronization  // Mutex is used from @inlinable code
 #endif
 

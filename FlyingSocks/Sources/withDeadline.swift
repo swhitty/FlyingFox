@@ -52,7 +52,7 @@ import Foundation
 // returns or throws whatever the body does in response. There is no timeout error: a body
 // that stops when cancelled typically throws `CancellationError`.
 //
-// The backport differs from the proposal so it builds with Swift 6.0 and the package's
+// The backport differs from the proposal so it builds with the package's
 // deployment targets:
 // - The body runs in a child task inheriting the caller's isolation, which is what gets
 //   cancelled. The proposal runs it inline using `nonisolated(nonsending)` (Swift 6.2) and
