@@ -135,7 +135,7 @@ extension sockaddr_storage: SocketAddress,  @retroactive @unchecked Sendable {
     #if canImport(Darwin)
         return socklen_t(ss_len)
     #else
-        switch Int32(family) {
+        switch Int32(ss_family) {
         case AF_INET:
             socklen_t(MemoryLayout<sockaddr_in>.size)
         case AF_INET6:

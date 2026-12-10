@@ -257,6 +257,24 @@ struct SocketTests {
     }
 
     @Test
+    func socketConnect_ToStorage() throws {
+        let server = try Socket(domain: AF_INET, type: .datagram)
+        defer { try? server.close() }
+        try server.bind(to: .inet(ip4: "127.0.0.1", port: 0))
+        guard case let .ip4(_, port: port) = try server.sockname() else {
+            Issue.record("expected an IPv4 address")
+            return
+        }
+
+        let client = try Socket(domain: AF_INET, type: .datagram)
+        defer { try? client.close() }
+        let storage = try sockaddr_in.inet(ip4: "127.0.0.1", port: port).makeStorage()
+        try client.connect(to: storage)
+
+        #expect(try client.remotePeer() == .ip4("127.0.0.1", port: port))
+    }
+
+    @Test
     func socketConnect_RecognisesBlockedErrnos() {
         #if canImport(WinSDK)
         #expect(Socket.connectErrnoIsBlocked(WSAEINPROGRESS))
