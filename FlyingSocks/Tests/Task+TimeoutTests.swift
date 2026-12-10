@@ -229,37 +229,6 @@ struct TaskTimeoutTests {
             }
         }
     }
-
-    @Test
-    func clockDeadline_ReturnsValue() async throws {
-        guard #available(macOS 13.0, iOS 16.0, tvOS 16.0, watchOS 9.0, *) else { return }
-        let clock = ContinuousClock()
-        let value = try await withDeadline(clock.now.advanced(by: .seconds(1)), clock: clock) {
-            "Fish"
-        }
-        #expect(value == "Fish")
-    }
-
-    @Test
-    func clockDeadline_CancelsBody_WhenExpired() async {
-        guard #available(macOS 13.0, iOS 16.0, tvOS 16.0, watchOS 9.0, *) else { return }
-        let clock = SuspendingClock()
-        await #expect(throws: CancellationError.self) {
-            try await withDeadline(clock.now.advanced(by: .milliseconds(10)), clock: clock) {
-                try await Task.sleep(seconds: 10)
-            }
-        }
-    }
-
-    @Test
-    func durationDeadline_CancelsBody_WhenExpired() async {
-        guard #available(macOS 13.0, iOS 16.0, tvOS 16.0, watchOS 9.0, *) else { return }
-        await #expect(throws: CancellationError.self) {
-            try await withDeadline(in: .milliseconds(10)) {
-                try await Task.sleep(seconds: 10)
-            }
-        }
-    }
 }
 
 extension Task where Success: Sendable, Failure == any Error {

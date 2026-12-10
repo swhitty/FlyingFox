@@ -199,6 +199,23 @@ jobs:
         run: swift test --skip-build
         timeout-minutes: 1
 
+  linux_swift_6_5_nightly:
+    runs-on: ubuntu-latest
+    container: swiftlang/swift:nightly-6.5.x-noble
+    timeout-minutes: 4
+    # until Swift 6.5 is released, a broken nightly doesn't fail the build
+    continue-on-error: true
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Version
+        run: swift --version
+      - name: Build
+        run: swift build --build-tests
+      - name: Test
+        run: swift test --skip-build
+        timeout-minutes: 1
+
   linux_swift_6_3_musl:
     runs-on: ubuntu-latest
     container: swift:6.3.3
