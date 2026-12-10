@@ -107,9 +107,9 @@ private func withDeadline<Return>(
         } onCancel: {
             bodyTask.cancel()
         }
-        // wait for the deadline task to end too, so no task outlives the call
+        // like the standard library, cancel the deadline task without waiting for it:
+        // its sleep ends as soon as it's cancelled
         deadlineTask.cancel()
-        _ = await deadlineTask.result
         return try result.get()
     }
 }
