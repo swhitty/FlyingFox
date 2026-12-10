@@ -29,6 +29,8 @@
 //  SOFTWARE.
 //
 
+import Foundation
+
 public struct HTTPHeaders: Hashable, Sendable, Sequence, ExpressibleByDictionaryLiteral {
     var storage: [HTTPHeader: [String]] = [:]
 

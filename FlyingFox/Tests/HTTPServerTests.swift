@@ -36,6 +36,9 @@ import Foundation
 import FoundationNetworking
 #endif
 import Testing
+#if !canImport(Darwin)
+import Synchronization
+#endif
 
 actor HTTPServerTests {
 

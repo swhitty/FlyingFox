@@ -29,6 +29,10 @@
 //  SOFTWARE.
 //
 
+#if !canImport(Darwin)
+import Synchronization
+#endif
+
 package struct ConsumingAsyncSequence<Base: AsyncBufferedSequence>: AsyncBufferedSequence {
     package typealias Element = Base.Element
 

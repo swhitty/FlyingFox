@@ -29,6 +29,8 @@
 //  SOFTWARE.
 //
 
+import Foundation
+
 public struct HTTPHeader: Sendable, RawRepresentable, Hashable {
     public var rawValue: String
 

@@ -32,6 +32,9 @@
 #if canImport(Testing)
 @testable import FlyingSocks
 import Testing
+#if !canImport(Darwin)
+import Synchronization
+#endif
 
 struct MutexTests {
 
