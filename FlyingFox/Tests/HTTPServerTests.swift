@@ -860,6 +860,51 @@ actor HTTPServerTests {
         )
         try? await socket.close()
     }
+
+    @Test
+    func requests_IncludeLocalAddress() async throws {
+        let server = HTTPServer.make(address: .inet(port: 0))
+        let localAddress = Mutex<HTTPRequest.Address?>(nil)
+        await server.appendRoute("*") { req in
+            localAddress.withLock { $0 = req.localAddress }
+            return HTTPResponse.make(statusCode: .accepted)
+        }
+        let port = try await startServerWithPort(server)
+
+        // the server listens on the wildcard address; the request reports the one the client used
+        let socket = try await AsyncSocket.connected(to: .inet(ip4: "127.0.0.1", port: port))
+        try await socket.writeRequest(.make())
+        #expect(
+            try await socket.readResponse().statusCode == .accepted
+        )
+
+        #expect(localAddress.copy() == .ip4("127.0.0.1", port: port))
+        try? await socket.close()
+    }
+
+    @Test
+    func requests_IncludeLocalAddress_UnixSocket() async throws {
+        let tempFile = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString.prefix(8)).sock")
+        let address = sockaddr_un.unix(path: tempFile.path)
+        try? Socket.unlink(address)
+        defer { try? Socket.unlink(address) }
+        let server = HTTPServer.make(address: address)
+        let localAddress = Mutex<HTTPRequest.Address?>(nil)
+        await server.appendRoute("*") { req in
+            localAddress.withLock { $0 = req.localAddress }
+            return HTTPResponse.make(statusCode: .accepted)
+        }
+        try await startServer(server)
+
+        let socket = try await AsyncSocket.connected(to: address)
+        try await socket.writeRequest(.make())
+        #expect(
+            try await socket.readResponse().statusCode == .accepted
+        )
+
+        #expect(localAddress.copy() == .unix(tempFile.path))
+        try? await socket.close()
+    }
 }
 
 extension HTTPServer {

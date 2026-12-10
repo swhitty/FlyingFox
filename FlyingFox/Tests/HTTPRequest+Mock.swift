@@ -39,7 +39,8 @@ extension HTTPRequest {
         target: String = "/",
         headers: HTTPHeaders = [:],
         body: Data = Data(),
-        remoteAddress: Address? = nil
+        remoteAddress: Address? = nil,
+        localAddress: Address? = nil
     ) -> Self {
         HTTPRequest(
             method: method,
@@ -47,7 +48,8 @@ extension HTTPRequest {
             target: HTTPDecoder().makeTarget(from: target),
             headers: headers,
             body:  HTTPBodySequence(data: body),
-            remoteAddress: remoteAddress
+            remoteAddress: remoteAddress,
+            localAddress: localAddress
         )
     }
 
@@ -58,7 +60,8 @@ extension HTTPRequest {
         query: [QueryItem] = [],
         headers: HTTPHeaders = [:],
         body: Data = Data(),
-        remoteAddress: Address? = nil
+        remoteAddress: Address? = nil,
+        localAddress: Address? = nil
     ) -> Self {
         HTTPRequest(
             method: method,
@@ -67,7 +70,8 @@ extension HTTPRequest {
             query: query,
             headers: headers,
             body:  HTTPBodySequence(data: body),
-            remoteAddress: remoteAddress
+            remoteAddress: remoteAddress,
+            localAddress: localAddress
         )
     }
 

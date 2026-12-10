@@ -67,4 +67,25 @@ struct HTTPRequestAddressTests {
         #expect(request.remoteAddress == .ip4("shrimp", port: 80))
         #expect(request.remoteIPAddress == "fish")
     }
+
+    @Test
+    func localAddress_IP4() {
+        let request = HTTPRequest.make(localAddress: .ip4("fish", port: 80))
+        #expect(request.localAddress == .ip4("fish", port: 80))
+        #expect(request.remoteAddress == nil)
+    }
+
+    @Test
+    func localAddress_IP6() {
+        let request = HTTPRequest.make(localAddress: .ip6("chips", port: 8080))
+        #expect(request.localAddress == .ip6("chips", port: 8080))
+        #expect(request.remoteAddress == nil)
+    }
+
+    @Test
+    func localAddress_Unix() {
+        let request = HTTPRequest.make(localAddress: .unix("shrimp"))
+        #expect(request.localAddress == .unix("shrimp"))
+        #expect(request.remoteAddress == nil)
+    }
 }
