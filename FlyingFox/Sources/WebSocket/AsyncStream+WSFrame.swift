@@ -63,10 +63,6 @@ extension AsyncThrowingStream<WSFrame, any Error> {
 
 extension AsyncStream<WSFrame> {
 
-#if compiler(<6.2)
-    typealias SendableMetatype = Any
-#endif
-
     /// Converts an error from `frames` into a close frame that ends the stream.
     /// `onTermination` runs when the stream ends, or when it is released without
     /// being read to the end.

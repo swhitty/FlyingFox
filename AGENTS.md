@@ -13,11 +13,11 @@ Tests use Swift Testing and live in `FlyingSocks/Tests` and `FlyingFox/Tests`. `
 
 ## Supported toolchains
 
-- `swift-tools-version:6.0`, so code must build with Swift 6.0 and 6.1 as well as current releases.
-- Don't use syntax that needs a newer compiler, such as the `unsafe` expression from strict memory safety (Swift 6.2), unless it's wrapped in `#if compiler(>=6.2)`.
+- `swift-tools-version:6.2`, so code must build with Swift 6.2 as well as current releases.
+- Don't use syntax or API that needs a newer compiler, such as `withCheckedContinuation` without `isolation:` (Swift 6.4), unless it's wrapped in `#if compiler(>=6.x)`.
 - CI (`.github/workflows/build.yml`) builds and tests on:
-  - Xcode 27, 26.6, 26.2, 16.4 and 16.2
-  - Linux Swift 6.0, 6.1, 6.2, 6.3 and 6.4, and the Swift 6.5 nightly (allowed to fail until 6.5 is released)
+  - Xcode 27, 26.6 and 26.2
+  - Linux Swift 6.2, 6.3 and 6.4, and the Swift 6.5 nightly (allowed to fail until 6.5 is released)
   - Windows Swift 6.4
 - CI also builds, but doesn't test:
   - the static Linux SDK (musl)
@@ -67,8 +67,7 @@ If it fails, run it on `main` before blaming your change.
 `FlyingSocks/Sources/Mutex.swift`:
 
 - **Darwin:** a backport, because `Synchronization.Mutex` needs macOS 15, iOS 18, tvOS 18, watchOS 11 and visionOS 2.
-- **Swift 6.0 on other platforms:** also the backport, because the 6.0 compiler crashes when a generic class stores a `Synchronization.Mutex`.
-- **Everywhere else (Swift 6.1 and later):** `Mutex` is a typealias for `Synchronization.Mutex`.
+- **Everywhere else:** `Mutex` is a typealias for `Synchronization.Mutex`.
 
 What this means in practice:
 
@@ -103,7 +102,7 @@ What this means in practice:
   ```
 
   `AsyncSocket.connected(to:timeout:)` and `HTTPServer.waitUntilListening(timeout:)` do this.
-- **The backport differs from the proposal so it builds with Swift 6.0 and the package's deployment targets:**
+- **The backport differs from the proposal so it builds with the package's deployment targets:**
   - the body runs in a child task that inherits the caller's isolation (`isolation: isolated (any Actor)? = #isolation` stands in for `nonisolated(nonsending)`)
   - untyped `throws`, and a Copyable `Return`
 

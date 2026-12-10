@@ -92,68 +92,6 @@ jobs:
         run: swift test --skip-build
         timeout-minutes: 1
 
-  xcode_16_4:
-    runs-on: macos-15
-    timeout-minutes: 4
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-      - name: Version
-        run: swift --version
-      - name: Build
-        run: swift build --build-tests
-      - name: Test
-        run: swift test --skip-build
-        timeout-minutes: 1
-
-  xcode_16_2:
-    runs-on: macos-15
-    timeout-minutes: 4
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_16.2.app/Contents/Developer
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-      - name: Version
-        run: swift --version
-      - name: Build
-        run: swift build --build-tests
-      - name: Test
-        run: swift test --skip-build
-        timeout-minutes: 1
-
-  linux_swift_6_0:
-    runs-on: ubuntu-latest
-    container: swift:6.0
-    timeout-minutes: 4
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-      - name: Version
-        run: swift --version
-      - name: Build
-        run: swift build --build-tests
-      - name: Test
-        run: swift test --skip-build
-        timeout-minutes: 1
-
-  linux_swift_6_1:
-    runs-on: ubuntu-latest
-    container: swift:6.1.2
-    timeout-minutes: 4
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-      - name: Version
-        run: swift --version
-      - name: Build
-        run: swift build --build-tests
-      - name: Test
-        run: swift test --skip-build
-        timeout-minutes: 1
-
   linux_swift_6_2:
     runs-on: ubuntu-latest
     container: swift:6.2
