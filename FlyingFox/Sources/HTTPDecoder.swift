@@ -38,7 +38,19 @@ struct HTTPDecoder {
     var sharedRequestReplaySize: Int
 
     func decodeRequest(from bytes: some AsyncBufferedSequence<UInt8>) async throws -> HTTPRequest {
-        let status = try await bytes.lines.takeNext()
+        let status: String
+        let headers: [HTTPHeader: String]
+        if let scanning = bytes as? any AsyncBufferScanning {
+            // read the status line and headers from the buffer in one pass
+            guard let head = try await scanning.scanBuffer(Self.scanHead) else {
+                throw SequenceTerminationError()
+            }
+            status = try Self.makeString(from: head.status)
+            headers = try Self.makeHeaders(from: head.headers)
+        } else {
+            status = try await bytes.lines.takeNext()
+            headers = try await readHeaders(from: bytes)
+        }
         let comps = status
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .split(separator: " ", maxSplits: 2, omittingEmptySubsequences: true)
@@ -49,7 +61,6 @@ struct HTTPDecoder {
         let method = HTTPMethod(String(comps[0]))
         let version = HTTPVersion(String(comps[2]))
         let target = makeTarget(from: comps[1])
-        let headers = try await readHeaders(from: bytes)
         let body = try await readBody(
             from: bytes,
             contentLength: headers[.contentLength],
@@ -133,6 +144,62 @@ struct HTTPDecoder {
             .prefix { $0 != "\r" && $0 != "" }
             .compactMap(readHeader)
             .reduce(into: [HTTPHeader: String]()) { $0[$1.header] = $1.value }
+    }
+
+    /// The bytes of a message's status line and header lines, without their line feeds.
+    struct Head: Sendable {
+        var status: [UInt8]
+        var headers: [[UInt8]]
+    }
+
+    /// Finds the status line and the header lines up to the first empty line, splitting lines the
+    /// same way `lines` does: on `\n`, keeping any `\r`, and ending at a line that is empty or `\r`.
+    /// Returns nil while the buffer holds no complete head and more bytes may come.
+    @Sendable
+    static func scanHead(_ buffer: ArraySlice<UInt8>, isComplete: Bool) -> (consumed: Int, result: Head)? {
+        let newline = UInt8(ascii: "\n")
+        let start = buffer.startIndex
+        guard let statusEnd = buffer.firstIndex(of: newline) else {
+            guard isComplete, !buffer.isEmpty else { return nil }
+            return (buffer.count, Head(status: Array(buffer), headers: []))
+        }
+
+        var headers = [[UInt8]]()
+        var lineStart = statusEnd + 1
+        while true {
+            let lineEnd = buffer[lineStart...].firstIndex(of: newline)
+            let line = buffer[lineStart..<(lineEnd ?? buffer.endIndex)]
+            if lineEnd == nil && !isComplete {
+                return nil
+            }
+            let isEmptyLine = line.isEmpty || line.elementsEqual([UInt8(ascii: "\r")])
+            if !isEmptyLine {
+                headers.append(Array(line))
+            }
+            guard let lineEnd, !isEmptyLine else {
+                // the empty line, or the end of the sequence, ends the head
+                let end = lineEnd.map { $0 + 1 } ?? buffer.endIndex
+                return (end - start, Head(status: Array(buffer[start..<statusEnd]), headers: headers))
+            }
+            lineStart = lineEnd + 1
+        }
+    }
+
+    static func makeString(from bytes: [UInt8]) throws -> String {
+        guard let string = String(bytes: bytes, encoding: .utf8) else {
+            throw AsyncSequenceError("Invalid String Conversion")
+        }
+        return string
+    }
+
+    static func makeHeaders(from lines: [[UInt8]]) throws -> [HTTPHeader: String] {
+        var headers = [HTTPHeader: String]()
+        for line in lines {
+            if let (header, value) = HTTPDecoder().readHeader(from: try makeString(from: line)) {
+                headers[header] = value
+            }
+        }
+        return headers
     }
 
     func readBody(
