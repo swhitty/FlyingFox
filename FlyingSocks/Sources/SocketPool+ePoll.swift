@@ -40,7 +40,7 @@ import Android
 #endif
 
 public extension AsyncSocketPool where Self == SocketPool<ePoll> {
-    static func ePoll(triggering: ePoll.TriggerMode = .edge, maxEvents limit: Int = 20, logger: some Logging = .disabled) -> SocketPool<ePoll> {
+    static func ePoll(triggering: ePoll.TriggerMode = .edge, maxEvents limit: Int = 256, logger: some Logging = .disabled) -> SocketPool<ePoll> {
         .init(triggering: triggering, maxEvents: limit, logger: logger)
     }
 
