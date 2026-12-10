@@ -41,6 +41,7 @@ public struct HTTPRequest: Sendable {
     public var headers: HTTPHeaders
     public var bodySequence: HTTPBodySequence
     public var remoteAddress: Address?
+    public var localAddress: Address?
 
     @TaskLocal static var matchedRoute: HTTPRoute?
 
@@ -66,7 +67,8 @@ public struct HTTPRequest: Sendable {
         target: Target,
         headers: HTTPHeaders,
         body: HTTPBodySequence,
-        remoteAddress: Address? = nil
+        remoteAddress: Address? = nil,
+        localAddress: Address? = nil
     ) {
         self.method = method
         self.version = version
@@ -75,6 +77,7 @@ public struct HTTPRequest: Sendable {
         self.headers = headers
         self.bodySequence = body
         self.remoteAddress = remoteAddress
+        self.localAddress = localAddress
     }
 
     public init(
@@ -84,7 +87,8 @@ public struct HTTPRequest: Sendable {
         query: [QueryItem],
         headers: HTTPHeaders,
         body: HTTPBodySequence,
-        remoteAddress: Address? = nil
+        remoteAddress: Address? = nil,
+        localAddress: Address? = nil
     ) {
         self.method = method
         self.version = version
@@ -94,6 +98,7 @@ public struct HTTPRequest: Sendable {
         self.headers = headers
         self.bodySequence = body
         self.remoteAddress = remoteAddress
+        self.localAddress = localAddress
     }
 
     public init(method: HTTPMethod,
@@ -111,6 +116,7 @@ public struct HTTPRequest: Sendable {
         self.headers = HTTPHeaders(headers)
         self.bodySequence = HTTPBodySequence(data: body)
         self.remoteAddress = nil
+        self.localAddress = nil
     }
 }
 

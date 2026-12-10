@@ -57,7 +57,12 @@ struct HTTPConnection: Sendable {
         let (peer, identifier) = HTTPConnection.makeIdentifier(from: socket.socket)
         self.hostname = identifier
         self.bytes = bytes
-        self.requests = HTTPRequestSequence(bytes: bytes, decoder: decoder, remoteAddress: peer)
+        self.requests = HTTPRequestSequence(
+            bytes: bytes,
+            decoder: decoder,
+            remoteAddress: peer,
+            localAddress: try? socket.socket.sockname()
+        )
     }
 
     func complete() async {
@@ -132,15 +137,17 @@ actor HTTPRequestSequence<S: AsyncBufferedSequence & Sendable>: AsyncSequence, A
     typealias Element = HTTPRequest
     private let bytes: S
     private let remoteAddress: HTTPRequest.Address?
+    private let localAddress: HTTPRequest.Address?
     private let decoder: HTTPDecoder
 
     private var isComplete: Bool
     private var task: Task<Element, any Error>?
 
-    init(bytes: S, decoder: HTTPDecoder, remoteAddress: Socket.Address?) {
+    init(bytes: S, decoder: HTTPDecoder, remoteAddress: Socket.Address?, localAddress: Socket.Address?) {
         self.bytes = bytes
         self.decoder = decoder
         self.remoteAddress = remoteAddress.map(HTTPRequest.Address.make)
+        self.localAddress = localAddress.map(HTTPRequest.Address.make)
         self.isComplete = false
     }
 
@@ -160,6 +167,7 @@ actor HTTPRequestSequence<S: AsyncBufferedSequence & Sendable>: AsyncSequence, A
             defer { self.task = nil }
             var request = try await task.getValue(cancelling: .whenParentIsCancelled)
             request.remoteAddress = remoteAddress
+            request.localAddress = localAddress
             if !request.shouldKeepAlive {
                 isComplete = true
             }
