@@ -15,6 +15,19 @@ import Foundation
 enum HTTPDate {
 
     static func string(from date: Date) -> String {
+#if compiler(>=6.3)
+        // Foundation's own IMF-fixdate style: a Sendable value with no shared state, where
+        // DateFormatter takes a lock that every concurrent response shares. Swift 6.2's
+        // Foundation on Linux doesn't have it yet.
+        if #available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *) {
+            return date.formatted(.http)
+        }
+#endif
+        return formatterString(from: date)
+    }
+
+    /// The string from `DateFormatter`, used where `Date.HTTPFormatStyle` is unavailable.
+    static func formatterString(from date: Date) -> String {
         formatter.string(from: date)
     }
 
