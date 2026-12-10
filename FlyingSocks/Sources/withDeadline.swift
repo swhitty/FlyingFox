@@ -35,14 +35,24 @@ import FoundationEssentials
 import Foundation
 #endif
 
-// A backport of `withDeadline` from SE-0526, which is coming to the Concurrency module:
+// `withDeadline` from SE-0526, which comes to the Concurrency module in Swift 6.5:
 // https://github.com/swiftlang/swift-evolution/blob/main/proposals/0526-deadline.md
+//
+// FlyingSocks and FlyingFox call this one function. Built with Swift 6.5 or later, on
+// platforms whose concurrency runtime ships with the toolchain (not Darwin), it forwards to
+// the standard library's. Everywhere else it uses the backport below. Darwin can forward too,
+// with an `#available` check here, once the OS versions that ship the Swift 6.5 runtime are
+// known; they're unassigned in the compiler's availability macros
+// (`SwiftStdlib 6.5:anyAppleOS 9999`).
+//
+// Its `TimeInterval` parameter never matches the standard library's `Duration` and `Clock`
+// forms, so calls can't be ambiguous, whichever compiler builds them.
 //
 // Like the proposal, when the deadline expires the body is cancelled, and `withDeadline`
 // returns or throws whatever the body does in response. There is no timeout error: a body
 // that stops when cancelled typically throws `CancellationError`.
 //
-// Differences from the proposal, needed to build with Swift 6.0 and the package's
+// The backport differs from the proposal so it builds with Swift 6.0 and the package's
 // deployment targets:
 // - The body runs in a child task inheriting the caller's isolation, which is what gets
 //   cancelled. The proposal runs it inline using `nonisolated(nonsending)` (Swift 6.2) and
@@ -50,63 +60,29 @@ import Foundation
 // - `isolation: isolated (any Actor)? = #isolation` stands in for `nonisolated(nonsending)`.
 // - Untyped `throws`, and a Copyable `Return`, because a Task's result must be Copyable and
 //   its failure `any Error`.
-// - No `CancellationError.Reason`, and `Clock` instead of `Clock & Identifiable`.
-// - `withDeadline(in: TimeInterval)` for platforms older than `Clock` and `Duration`.
-//
-// Replace these with the standard library's `withDeadline` once the minimum supported Swift
-// version and deployment targets include it.
-
-/// Runs `body`, cancelling it if it hasn't completed by `expiration`.
-///
-/// Waits for `body` to return after cancelling it, so this can run past the deadline
-/// if `body` doesn't respond to cancellation promptly.
-@available(macOS 13.0, iOS 16.0, tvOS 16.0, watchOS 9.0, *)
-package func withDeadline<Return, C: Clock>(
-    _ expiration: C.Instant,
-    tolerance: C.Instant.Duration? = nil,
-    clock: C,
-    isolation: isolated (any Actor)? = #isolation,
-    body: () async throws -> sending Return
-) async throws -> sending Return {
-    try await withDeadline(
-        isolation: isolation,
-        sleep: { try await clock.sleep(until: expiration, tolerance: tolerance) },
-        body: body
-    ).value
-}
-
-/// Runs `body`, cancelling it if it hasn't completed within `timeout`.
-@available(macOS 13.0, iOS 16.0, tvOS 16.0, watchOS 9.0, *)
-package func withDeadline<Return>(
-    in timeout: Duration,
-    tolerance: Duration? = nil,
-    isolation: isolated (any Actor)? = #isolation,
-    body: () async throws -> sending Return
-) async throws -> sending Return {
-    let clock = ContinuousClock()
-    let expiration = clock.now.advanced(by: timeout)
-    return try await withDeadline(
-        isolation: isolation,
-        sleep: { try await clock.sleep(until: expiration, tolerance: tolerance) },
-        body: body
-    ).value
-}
 
 /// Runs `body`, cancelling it if it hasn't completed within `timeout` seconds.
 ///
-/// Available on platforms older than `Clock` and `Duration`. With the standard library's
-/// `withDeadline`, use `withDeadline(in: .seconds(timeout))`.
+/// Waits for `body` to return after cancelling it, so this can run past the deadline
+/// if `body` doesn't respond to cancellation promptly.
 package func withDeadline<Return>(
     in timeout: TimeInterval,
     isolation: isolated (any Actor)? = #isolation,
     body: () async throws -> sending Return
 ) async throws -> sending Return {
     let nanoseconds = UInt64(Swift.max(0, timeout) * 1_000_000_000)
+#if compiler(>=6.5) && !canImport(Darwin)
+    let result = try await _Concurrency.withDeadline(in: .nanoseconds(Int64(clamping: nanoseconds))) {
+        try await Disconnected(body())
+    }
+    return result.consume()
+#else
     return try await withDeadline(
         isolation: isolation,
         sleep: { try await Task.sleep(nanoseconds: nanoseconds) },
         body: body
     ).value
+#endif
 }
 
 // Returns the result boxed: Swift 6.0 doesn't treat a `sending` result forwarded through

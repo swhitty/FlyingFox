@@ -86,7 +86,10 @@ What this means in practice:
 
 ### `withDeadline`
 
-`FlyingSocks/Sources/withDeadline.swift` is a backport of `withDeadline` from [SE-0526](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0526-deadline.md). Use it for any time limit.
+`FlyingSocks/Sources/withDeadline.swift` has `withDeadline(in: TimeInterval)`, the package's one entry point for [SE-0526](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0526-deadline.md)'s `withDeadline`. Use it for any time limit.
+
+- **With Swift 6.5 off Darwin, it forwards to the standard library's.** Everywhere else it uses a private backport. Darwin can forward once the OS versions with the 6.5 runtime are known, with an `#available` check inside the function.
+- **Don't add `Clock` or `Duration` forms.** They'd be ambiguous with the standard library's on Swift 6.5. The `TimeInterval` parameter never matches them.
 
 - **No timeout error.** When the deadline expires, the body is cancelled, and `withDeadline` returns or throws whatever the body does, usually `CancellationError`.
 - **Reporting `SocketError.timeout` is the caller's job.** Where public API promises it, the caller maps `CancellationError` itself:
@@ -100,10 +103,9 @@ What this means in practice:
   ```
 
   `AsyncSocket.connected(to:timeout:)` and `HTTPServer.waitUntilListening(timeout:)` do this.
-- **It differs from the proposal so it builds with Swift 6.0 and the package's deployment targets:**
+- **The backport differs from the proposal so it builds with Swift 6.0 and the package's deployment targets:**
   - the body runs in a child task that inherits the caller's isolation (`isolation: isolated (any Actor)? = #isolation` stands in for `nonisolated(nonsending)`)
   - untyped `throws`, and a Copyable `Return`
-  - `withDeadline(in: TimeInterval)` for platforms older than `Clock` and `Duration`; the `Clock` and `Duration` forms need macOS 13 or iOS 16
 
 ## Socket pools and event queues
 
