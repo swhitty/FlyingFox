@@ -308,6 +308,39 @@ struct SocketAddressTests {
     }
 
     @Test
+    func storage_ReportsFamilyAndLength_OfINET() throws {
+        let storage = try sockaddr_in
+            .inet(ip4: "127.0.0.1", port: 80)
+            .makeStorage()
+
+        #expect(storage.family == sa_family_t(AF_INET))
+        #expect(storage.withSockAddr { _, size in size } == socklen_t(MemoryLayout<sockaddr_in>.size))
+    }
+
+    @Test
+    func storage_ReportsFamilyAndLength_OfINET6() {
+        let storage = sockaddr_in6
+            .loopback(port: 80)
+            .makeStorage()
+
+        #expect(storage.family == sa_family_t(AF_INET6))
+        #expect(storage.withSockAddr { _, size in size } == socklen_t(MemoryLayout<sockaddr_in6>.size))
+    }
+
+    @Test
+    func storage_ReportsFamilyAndLength_OfUnix() {
+        let addr = sockaddr_un.unix(path: "/var")
+        let storage = addr.makeStorage()
+
+        #expect(storage.family == sa_family_t(AF_UNIX))
+        #if canImport(Darwin)
+        #expect(storage.withSockAddr { _, size in size } == socklen_t(addr.sun_len))
+        #else
+        #expect(storage.withSockAddr { _, size in size } == socklen_t(MemoryLayout<sockaddr_un>.size))
+        #endif
+    }
+
+    @Test
     func memoryBoundsInMakeStorage() {
         var addrIn = sockaddr_in()
         addrIn.sin_family = sa_family_t(AF_INET)
