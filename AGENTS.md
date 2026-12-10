@@ -17,7 +17,7 @@ Tests use Swift Testing and live in `FlyingSocks/Tests` and `FlyingFox/Tests`. `
 - Don't use syntax that needs a newer compiler, such as the `unsafe` expression from strict memory safety (Swift 6.2), unless it's wrapped in `#if compiler(>=6.2)`.
 - CI (`.github/workflows/build.yml`) builds and tests on:
   - Xcode 27, 26.6, 26.2, 16.4 and 16.2
-  - Linux Swift 6.0, 6.1, 6.2, 6.3 and 6.4
+  - Linux Swift 6.0, 6.1, 6.2, 6.3 and 6.4, and the Swift 6.5 nightly (allowed to fail until 6.5 is released)
   - Windows Swift 6.4
 - CI also builds, but doesn't test:
   - the static Linux SDK (musl)
