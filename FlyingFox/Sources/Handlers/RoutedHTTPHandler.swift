@@ -40,13 +40,13 @@ public struct RoutedHTTPHandler: HTTPHandler, Sendable {
     }
 
     public mutating func appendRoute(_ route: HTTPRoute,
-                                     handler: @Sendable @escaping (HTTPRequest) async throws -> HTTPResponse) {
+                                     handler: @Sendable @escaping @concurrent (HTTPRequest) async throws -> HTTPResponse) {
         append((route, ClosureHTTPHandler(handler)))
     }
 
     public mutating func appendRoute<each P: HTTPRouteParameterValue>(
         _ route: HTTPRoute,
-        handler: @Sendable @escaping (HTTPRequest, repeat each P) async throws -> HTTPResponse
+        handler: @Sendable @escaping @concurrent (HTTPRequest, repeat each P) async throws -> HTTPResponse
     ) {
         let closure = ClosureHTTPHandler { request in
             let params = try route.extractParameterValues(of: (repeat each P).self, from: request)
@@ -57,7 +57,7 @@ public struct RoutedHTTPHandler: HTTPHandler, Sendable {
 
     public mutating func appendRoute<each P: HTTPRouteParameterValue>(
         _ route: HTTPRoute,
-        handler: @Sendable @escaping (repeat each P) async throws -> HTTPResponse
+        handler: @Sendable @escaping @concurrent (repeat each P) async throws -> HTTPResponse
     ) {
         let closure = ClosureHTTPHandler { request in
             let params = try route.extractParameterValues(of: (repeat each P).self, from: request)
@@ -74,11 +74,11 @@ public struct RoutedHTTPHandler: HTTPHandler, Sendable {
 
     public mutating func insertRoute(_ route: HTTPRoute,
                                      at index: Index,
-                                     handler: @Sendable @escaping (HTTPRequest) async throws -> HTTPResponse) {
+                                     handler: @Sendable @escaping @concurrent (HTTPRequest) async throws -> HTTPResponse) {
         insert((route, ClosureHTTPHandler(handler)), at: index)
     }
 
-    nonisolated(nonsending) public func handleRequest(_ request: HTTPRequest) async throws -> HTTPResponse {
+    public func handleRequest(_ request: HTTPRequest) async throws -> HTTPResponse {
         for entry in handlers  {
             do {
                 if let response = try await Self.handleMatchedRequest(
@@ -111,7 +111,7 @@ public extension RoutedHTTPHandler {
     mutating func appendRoute(
         _ path: String,
         for methods: some Sequence<HTTPMethod>,
-        handler: @Sendable @escaping (HTTPRequest) async throws -> HTTPResponse
+        handler: @Sendable @escaping @concurrent (HTTPRequest) async throws -> HTTPResponse
     ) {
         let route = HTTPRoute(methods: methods, path: path)
         appendRoute(route, handler: handler)
@@ -131,7 +131,7 @@ public extension RoutedHTTPHandler {
         _ path: String,
         for methods: some Sequence<HTTPMethod>,
         at index: Index,
-        handler: @Sendable @escaping (HTTPRequest) async throws -> HTTPResponse
+        handler: @Sendable @escaping @concurrent (HTTPRequest) async throws -> HTTPResponse
     ) {
         let route = HTTPRoute(methods: methods, path: path)
         insertRoute(route, at: index, handler: handler)
@@ -139,7 +139,7 @@ public extension RoutedHTTPHandler {
 }
 
 public extension RoutedHTTPHandler {
-    nonisolated(nonsending) static func handleMatchedRequest(
+    static func handleMatchedRequest(
         _ request: HTTPRequest,
         to route: HTTPRoute,
         handler: (HTTPRequest) async throws -> HTTPResponse

@@ -92,8 +92,9 @@ extension AsyncSharedReplaySequence {
 
     final actor SharedBuffer {
 
-        // Stored `Disconnected` so it can be taken out of the actor and its mutating
-        // async `nextBuffer` called away from the actor's isolation.
+        // Taken out of the actor while its mutating async `nextBuffer` runs. That call
+        // is nonsending, so it runs on the actor, which stays free for other calls
+        // while it waits.
         private var iterator: Disconnected<Base.AsyncIterator>?
         private var failure: (any Error)?
         let bufferCount: Int?

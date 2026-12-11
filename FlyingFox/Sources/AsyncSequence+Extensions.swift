@@ -36,7 +36,7 @@ extension AsyncSequence {
         CollectUntil(self, until: buffer)
     }
 
-    func takeNext() async throws -> Element {
+    @concurrent func takeNext() async throws -> Element {
         var iterator = makeAsyncIterator()
         guard let line = try await iterator.next() else {
             throw SequenceTerminationError()
@@ -69,7 +69,7 @@ struct CollectUntil<Base: AsyncSequence>: AsyncSequence {
         var iterator: Base.AsyncIterator
         var until: Predicate
 
-        mutating func next() async throws -> Element? {
+        @concurrent mutating func next() async throws -> Element? {
             var buffer = Element()
 
             while let element = try await iterator.next() {

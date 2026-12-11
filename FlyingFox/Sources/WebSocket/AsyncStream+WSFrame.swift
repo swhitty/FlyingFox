@@ -97,7 +97,7 @@ extension AsyncStream<WSFrame> {
             onTermination?()
         }
 
-        func next() async throws -> WSFrame? {
+        @concurrent func next() async throws -> WSFrame? {
             try await iterator?.next()
         }
 

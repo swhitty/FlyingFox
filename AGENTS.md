@@ -62,6 +62,14 @@ If it fails, run it on `main` before blaming your change.
 
 ## Concurrency primitives
 
+### `NonisolatedNonsendingByDefault`
+
+The package enables this upcoming feature, so a nonisolated `async` function runs on its caller's actor unless it's marked `@concurrent`.
+
+- **Mark public handler closure types `@concurrent`**, as `appendRoute` and `ClosureHTTPHandler` do. Without it, the Swift 6.4 compiler crashes compiling a client's synchronous closure passed to a parameter-pack `appendRoute`, even when the client doesn't enable the feature. It also keeps handlers off the caller's actor, as before.
+- **Calling the standard library's `next()` on a generic `AsyncIterator`** from a nonsending function fails with "sending risks causing data races". Mark the calling function `@concurrent`. `next(isolation:)` would avoid that, but it needs macOS 15.
+- **Keep the `isolation:` parameter of `withIdentifiableContinuation`.** Before Swift 6.4, `#isolation` inside it doesn't reach the body, which then runs off the caller's actor. `IdentifiableContinuationTests` catches this on Linux 6.2 and 6.3, not on macOS.
+
 ### `Mutex`
 
 `FlyingSocks/Sources/Mutex.swift`:
@@ -85,7 +93,7 @@ What this means in practice:
 
 `FlyingSocks/Sources/Disconnected.swift` mirrors the `Disconnected` type from [SE-0538](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0538-disconnected.md), which arrives in the Synchronization module with Swift 6.5. Replace it with the standard library type once the minimum supported Swift version includes it.
 
-- Use it to store a non-`Sendable` value, for example in an actor, so it can later be taken out and sent across an isolation boundary. `AsyncBufferingSequence` and `AsyncSharedReplaySequence` store their base iterators this way, so they can call the iterator's async `nextBuffer` away from the actor.
+- Use it to store a non-`Sendable` value, for example in an actor, so it can later be taken out and sent across an isolation boundary. `AsyncBufferingSequence` and `AsyncSharedReplaySequence` store their base iterators this way, and take them out of the actor while calling the iterator's async `nextBuffer`.
 - Values only go in and out through `sending`, so the compiler checks the value really is disconnected. Prefer it to unchecked `@unchecked Sendable` boxes.
 - It's `~Copyable`, so it can't be a `Task`'s result type. `withDeadline` uses a private `UncheckedSendable` box for that one case.
 

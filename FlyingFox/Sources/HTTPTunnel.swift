@@ -76,7 +76,7 @@ extension HTTPTunnel {
         struct Iterator: AsyncBufferedIteratorProtocol {
             var base: Base.AsyncIterator
 
-            mutating func next() async throws -> UInt8? {
+            @concurrent mutating func next() async throws -> UInt8? {
                 do {
                     return try await base.next()
                 } catch SocketError.disconnected {

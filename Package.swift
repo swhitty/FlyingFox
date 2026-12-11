@@ -65,7 +65,8 @@ extension Array where Element == SwiftSetting {
             .enableUpcomingFeature("ExistentialAny"),
             .enableUpcomingFeature("ImmutableWeakCaptures"),
             .enableUpcomingFeature("InferIsolatedConformances"),
-            .enableUpcomingFeature("MemberImportVisibility")
+            .enableUpcomingFeature("MemberImportVisibility"),
+            .enableUpcomingFeature("NonisolatedNonsendingByDefault")
         ]
     }
 }

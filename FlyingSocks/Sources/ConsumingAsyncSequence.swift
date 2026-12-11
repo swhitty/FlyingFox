@@ -91,7 +91,7 @@ extension ConsumingAsyncSequence {
             }
         }
 
-        func next() async throws -> Element? {
+        @concurrent func next() async throws -> Element? {
             var (iterator, index) = try state.withLock { try $0.makeAsyncIterator() }
             guard let element = try await iterator.next() else {
                 return nil

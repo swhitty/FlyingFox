@@ -116,8 +116,9 @@ extension AsyncBufferingSequence {
         }
 
         // Returns true when bytes were pulled into the buffer, false at EOF.
-        // The iterator is stored `Disconnected` so it can be taken out of the actor
-        // and its mutating async `nextBuffer` called away from the actor's isolation.
+        // The iterator is taken out of the actor while its mutating async `nextBuffer`
+        // runs. That call is nonsending, so it runs on the actor, which stays free for
+        // other calls while it waits; a reentrant refill finds no iterator.
         private func refill(suggested count: Int, keepingAvailable: Bool = false) async throws -> Bool {
             guard let stored = iterator.take() else { return false }
             var iter = stored.consume()

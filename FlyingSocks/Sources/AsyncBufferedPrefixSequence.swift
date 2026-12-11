@@ -53,7 +53,7 @@ package struct AsyncBufferedPrefixSequence<Base: AsyncBufferedSequence>: AsyncBu
             self.remaining = remaining
         }
 
-        package mutating func next() async throws -> Base.Element? {
+        @concurrent package mutating func next() async throws -> Base.Element? {
             guard remaining > 0 else { return nil }
 
             if let element = try await iterator.next() {

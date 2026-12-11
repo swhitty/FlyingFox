@@ -349,7 +349,7 @@ private extension HTTPConnection {
 }
 
 extension AsyncSequence {
-    func first() async throws -> Element {
+    @concurrent func first() async throws -> Element {
         guard let next = try await first(where: { _ in true }) else {
             throw AsyncSequenceError("Premature termination")
         }

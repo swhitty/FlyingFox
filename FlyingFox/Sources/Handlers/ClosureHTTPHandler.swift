@@ -32,9 +32,9 @@
 
 public struct ClosureHTTPHandler: HTTPHandler {
 
-    private let closure: @Sendable (HTTPRequest) async throws -> HTTPResponse
+    private let closure: @Sendable @concurrent (HTTPRequest) async throws -> HTTPResponse
 
-    public init(_ closure: @Sendable @escaping (HTTPRequest) async throws -> HTTPResponse) {
+    public init(_ closure: @Sendable @escaping @concurrent (HTTPRequest) async throws -> HTTPResponse) {
         self.closure = closure
     }
 
