@@ -157,7 +157,7 @@ struct AsyncBufferingSequenceTests {
         var iterator = sequence.makeAsyncIterator()
         #expect(try await iterator.next() == 1)
 
-        #expect(try await sequence.scanBuffer(Self.scanToZero) == [2])
+        #expect(try await sequence.scanToZero() == [2])
         #expect(try await iterator.next() == 3)
         #expect(script.requests == [4096])
     }
@@ -169,7 +169,7 @@ struct AsyncBufferingSequenceTests {
         var iterator = sequence.makeAsyncIterator()
         #expect(try await iterator.next() == 9)
 
-        #expect(try await sequence.scanBuffer(Self.scanToZero) == [1, 2, 3])
+        #expect(try await sequence.scanToZero() == [1, 2, 3])
         #expect(try await iterator.next() == 4)
         #expect(try await iterator.next() == nil)
     }
@@ -180,9 +180,13 @@ struct AsyncBufferingSequenceTests {
         let sequence = AsyncBufferingSequence(ScriptedSequence(script))
 
         // without a zero the scan only finishes once the base has ended
-        let result = try await sequence.scanBuffer { buffer, isComplete -> (consumed: Int, result: [UInt8])? in
-            isComplete ? (buffer.count, Array(buffer)) : nil
+        var result = [UInt8]()
+        let isFound = try await sequence.scanBuffer { buffer, isComplete in
+            guard isComplete else { return nil }
+            result = Array(buffer)
+            return buffer.count
         }
+        #expect(isFound)
         #expect(result == [1, 2])
         var iterator = sequence.makeAsyncIterator()
         #expect(try await iterator.next() == nil)
@@ -193,7 +197,7 @@ struct AsyncBufferingSequenceTests {
         let script = Script([.chunk([1, 2])])
         let sequence = AsyncBufferingSequence(ScriptedSequence(script))
 
-        #expect(try await sequence.scanBuffer(Self.scanToZero) == nil)
+        #expect(try await sequence.scanToZero() == nil)
         // elements the scan did not consume are still there
         var iterator = sequence.makeAsyncIterator()
         #expect(try await iterator.nextBuffer(suggested: 4) == [1, 2])
@@ -205,22 +209,49 @@ struct AsyncBufferingSequenceTests {
         let sequence = AsyncBufferingSequence(ScriptedSequence(script))
 
         await #expect(throws: SocketError.disconnected) {
-            try await sequence.scanBuffer(Self.scanToZero)
+            try await sequence.scanToZero()
         }
         await #expect(throws: CancellationError.self) {
-            try await sequence.scanBuffer { _, _ -> (consumed: Int, result: Int)? in
+            try await sequence.scanBuffer { _, _ in
                 throw CancellationError()
             }
         }
         // neither error consumed anything
-        #expect(try await sequence.scanBuffer(Self.scanToZero) == [1])
+        #expect(try await sequence.scanToZero() == [1])
     }
 
-    /// Consumes up to and including the first zero, returning the elements before it.
-    @Sendable
-    static func scanToZero(_ buffer: ArraySlice<UInt8>, isComplete: Bool) -> (consumed: Int, result: [UInt8])? {
-        guard let zero = buffer.firstIndex(of: 0) else { return nil }
-        return (zero - buffer.startIndex + 1, Array(buffer[..<zero]))
+#if os(macOS) || os(Linux) || os(Windows)
+    @Test
+    func concurrentRead_duringRefill_isFatal() async {
+        await #expect(processExitsWith: .failure) {
+            let script = Script([.suspend])
+            let sequence = AsyncBufferingSequence(ScriptedSequence(script))
+            let task = Task {
+                var iterator = sequence.makeAsyncIterator()
+                return try await iterator.next()
+            }
+            await script.waitForRequests(1)
+            var iterator = sequence.makeAsyncIterator()
+            _ = try await iterator.next()
+            task.cancel()
+        }
+    }
+#endif
+
+}
+
+private extension AsyncBufferingSequence {
+
+    /// Consumes up to and including the first zero, returning the bytes before it.
+    func scanToZero() async throws -> [UInt8]? {
+        var result: [UInt8]?
+        let isFound = try await scanBuffer { buffer, _ in
+            guard let zero = buffer.firstIndex(of: 0) else { return nil }
+            result = Array(buffer[..<zero])
+            return zero - buffer.startIndex + 1
+        }
+        #expect(isFound == (result != nil))
+        return result
     }
 }
 

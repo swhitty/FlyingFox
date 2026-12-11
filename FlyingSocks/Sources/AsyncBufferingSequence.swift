@@ -10,6 +10,10 @@
 //  Distributed under the permissive MIT license.
 //
 
+#if !canImport(Darwin)
+import Synchronization
+#endif
+
 /// AsyncBufferedSequence that adds a shared in-memory buffer over a base
 /// sequence. Bytes pulled from the base by one iterator remain available to
 /// subsequent iterators on the same wrapper — required when a consumer
@@ -50,92 +54,98 @@ where Base: AsyncBufferedSequence, Base.Element == UInt8 {
             try await storage.popBuffer(suggested: count)
         }
     }
-}
 
-extension AsyncBufferingSequence {
-
-    /// Storage actor backing one or more iterators against a base sequence.
-    ///
-    /// Designed for *serial* consumption from a single task graph (e.g. one
-    /// connection at a time): the actor's isolation guarantees a single in-flight
-    /// `refill` per wrapper, and the iterators created from `makeAsyncIterator()`
-    /// share the same backing buffer so bytes pulled from the base are never lost
-    /// between iterators.
-    final actor Storage {
-
-        private var iterator: Base.AsyncIterator?    // nil after EOF (or transiently during refill)
-        // The bytes are kept in a type that isn't generic, so the code reading them
-        // needs no specialising for each `Base`.
-        private var buffer = BufferedBytes()
-        private let suggestedBufferSize: Int
-
-        init(base: Base, suggestedBufferSize: Int) {
-            self.iterator = base.makeAsyncIterator()
-            self.suggestedBufferSize = suggestedBufferSize
-        }
-
-        func popOne() async throws -> UInt8? {
-            if buffer.isEmpty, try await refill(suggested: suggestedBufferSize) == false {
-                return nil
-            }
-            return buffer.popFirst()
-        }
-
-        func popBuffer(suggested count: Int) async throws -> ArraySlice<UInt8>? {
-            guard count > 0 else { return [] }
-            if buffer.isEmpty,
-               try await refill(suggested: Swift.max(count, suggestedBufferSize)) == false {
-                return nil
-            }
-            return buffer.popFirst(count)
-        }
-
-        /// Calls `body` with the buffered bytes, refilling the buffer until `body` returns a
-        /// result along with the number of bytes it consumed. At the end of the base sequence
-        /// `body` is called once more with `isComplete` true; if it still returns nil, so does `scan`.
-        func scan<T: Sendable>(
-            _ body: @Sendable (_ buffer: ArraySlice<UInt8>, _ isComplete: Bool) throws -> (consumed: Int, result: T)?
-        ) async throws -> T? {
-            while true {
-                if let result = try buffer.scan(body, isComplete: false) {
-                    return result
-                }
-                if try await refill(suggested: suggestedBufferSize, keepingAvailable: true) == false {
-                    return try buffer.scan(body, isComplete: true)
-                }
-            }
-        }
-
-        // Returns true when bytes were pulled into the buffer, false at EOF.
-        // The iterator is taken out of the actor while its mutating async `nextBuffer`
-        // runs. That call is nonsending, so it runs on the actor, which stays free for
-        // other calls while it waits; a reentrant refill finds no iterator.
-        private func refill(suggested count: Int, keepingAvailable: Bool = false) async throws -> Bool {
-            guard var iter = iterator.take() else { return false }
-            let chunk: Base.AsyncIterator.Buffer?
-            do {
-                chunk = try await iter.nextBuffer(suggested: count)
-            } catch {
-                iterator = iter
-                throw error
-            }
-            guard let chunk, !chunk.isEmpty else {
-                return false   // EOF, iterator stays nil
-            }
-            iterator = iter
-            buffer.append(chunk, keepingAvailable: keepingAvailable)
-            return true
-        }
+    /// Calls `body` with the buffered bytes, in place, until it returns the number of bytes it
+    /// consumed. While `body` returns nil the buffer is refilled, keeping its bytes, and `body`
+    /// is called again. At the end of the base sequence `body` is called once more with
+    /// `isComplete` true.
+    /// - Returns: false when the base sequence ended and `body` still returned nil.
+    package func scanBuffer(
+        _ body: (_ buffer: ArraySlice<UInt8>, _ isComplete: Bool) throws -> Int?
+    ) async throws -> Bool {
+        try await storage.scan(body)
     }
 }
 
 extension AsyncBufferingSequence {
-    /// Calls `body` with the buffered bytes, in place, until it returns a result and the number
-    /// of bytes it consumed. See `Storage.scan(_:)`.
-    package func scanBuffer<T: Sendable>(
-        _ body: @Sendable (_ buffer: ArraySlice<UInt8>, _ isComplete: Bool) throws -> (consumed: Int, result: T)?
-    ) async throws -> T? {
-        try await storage.scan(body)
+
+    /// Storage backing one or more iterators against a base sequence.
+    ///
+    /// Designed for *serial* consumption (e.g. one connection's parser at a time). A read
+    /// the buffer can satisfy takes its bytes under the lock and returns without
+    /// suspending. The lock can't be held while waiting for the base, so a refill takes
+    /// the base iterator out, awaits it, then puts it back along with its bytes; a
+    /// second read that needs the base during that time is a programmer error.
+    final class Storage: Sendable {
+
+        // The bytes are kept apart from the generic base iterator, so the code reading
+        // them is not generic and needs no specialising for each `Base`.
+        private let buffer = Mutex(BufferedBytes())
+        private let iterator: Mutex<Disconnected<Base.AsyncIterator>?>    // nil during a refill, and after the end
+        private let suggestedBufferSize: Int
+
+        init(base: Base, suggestedBufferSize: Int) {
+            self.iterator = Mutex(Disconnected(base.makeAsyncIterator()))
+            self.suggestedBufferSize = suggestedBufferSize
+        }
+
+        func popOne() async throws -> UInt8? {
+            while true {
+                if let byte = buffer.withLock({ $0.popFirst() }) {
+                    return byte
+                }
+                guard try await refill(suggested: suggestedBufferSize) else { return nil }
+            }
+        }
+
+        func popBuffer(suggested count: Int) async throws -> ArraySlice<UInt8>? {
+            guard count > 0 else { return [] }
+            while true {
+                if let slice = buffer.withLock({ $0.popFirst(count) }) {
+                    return slice
+                }
+                guard try await refill(suggested: Swift.max(count, suggestedBufferSize)) else { return nil }
+            }
+        }
+
+        func scan(_ body: (_ buffer: ArraySlice<UInt8>, _ isComplete: Bool) throws -> Int?) async throws -> Bool {
+            while true {
+                if try buffer.withLock({ try $0.scan(body, isComplete: false) }) {
+                    return true
+                }
+                guard try await refill(suggested: suggestedBufferSize, keepingAvailable: true) else {
+                    return try buffer.withLock { try $0.scan(body, isComplete: true) }
+                }
+            }
+        }
+
+        // Returns true when bytes were pulled into the buffer, false at the end of the base.
+        private func refill(suggested count: Int, keepingAvailable: Bool = false) async throws -> Bool {
+            guard var iterator = iterator.withLock({ $0.take()?.consume() }) else {
+                precondition(buffer.withLock { $0.isFinished }, "AsyncBufferingSequence supports one reader at a time")
+                return false
+            }
+            let chunk: Base.AsyncIterator.Buffer?
+            do {
+                chunk = try await iterator.nextBuffer(suggested: count)
+            } catch {
+                restore(iterator)
+                throw error
+            }
+            guard let chunk, !chunk.isEmpty else {
+                buffer.withLock { $0.isFinished = true }
+                return false
+            }
+            // the chunk shares the iterator's isolation region, so it is copied before the iterator is sent back
+            buffer.withLock { $0.append(chunk, keepingAvailable: keepingAvailable) }
+            restore(iterator)
+            return true
+        }
+
+        private func restore(_ iterator: sending Base.AsyncIterator) {
+            var restored = Optional(Disconnected(iterator))
+            self.iterator.withLock { $0 = restored.take() }
+        }
     }
 }
 
@@ -143,10 +153,9 @@ extension AsyncBufferingSequence {
 private struct BufferedBytes: Sendable {
     private var bytes = [UInt8]()
     private var consumed = 0
+    var isFinished = false
 
     private var available: Int { bytes.count - consumed }
-
-    var isEmpty: Bool { available == 0 }
 
     mutating func popFirst() -> UInt8? {
         guard available > 0 else { return nil }
@@ -161,13 +170,10 @@ private struct BufferedBytes: Sendable {
         return bytes[consumed..<(consumed + take)]
     }
 
-    mutating func scan<T>(
-        _ body: (_ buffer: ArraySlice<UInt8>, _ isComplete: Bool) throws -> (consumed: Int, result: T)?,
-        isComplete: Bool
-    ) throws -> T? {
-        guard let (count, result) = try body(bytes[consumed...], isComplete) else { return nil }
+    mutating func scan(_ body: (_ buffer: ArraySlice<UInt8>, _ isComplete: Bool) throws -> Int?, isComplete: Bool) throws -> Bool {
+        guard let count = try body(bytes[consumed...], isComplete) else { return false }
         consumed += count
-        return result
+        return true
     }
 
     mutating func append(_ chunk: some Collection<UInt8>, keepingAvailable: Bool) {
