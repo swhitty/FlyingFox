@@ -249,7 +249,7 @@ private extension WSFrame.Mask {
 
 extension AsyncSequence where Element == UInt8 {
 
-    func take() async throws -> UInt8 {
+    @concurrent func take() async throws -> UInt8 {
         var iterator = makeAsyncIterator()
         guard let next = try await iterator.next() else {
             throw SocketError.disconnected

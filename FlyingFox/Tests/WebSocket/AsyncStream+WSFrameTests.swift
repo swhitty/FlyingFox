@@ -176,7 +176,7 @@ extension AsyncThrowingStream where Element == WSFrame, Failure == any Error {
 }
 
 extension AsyncSequence {
-    func collectAll() async throws -> [Element] {
+    @concurrent func collectAll() async throws -> [Element] {
         let collect = collectUntil { _ in false }
         var iterator = collect.makeAsyncIterator()
         return try await iterator.next() ?? []

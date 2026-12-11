@@ -186,7 +186,7 @@ public extension HTTPRoute {
         fatalError()
     }
 
-    nonisolated(nonsending) static func ~= (route: HTTPRoute, request: HTTPRequest) async -> Bool {
+    static func ~= (route: HTTPRoute, request: HTTPRequest) async -> Bool {
         await route.patternMatch(request: request)
     }
 }
@@ -216,7 +216,7 @@ private extension HTTPRoute {
         return nil
     }
 
-    nonisolated(nonsending) func patternMatch(request: HTTPRequest) async -> Bool {
+    func patternMatch(request: HTTPRequest) async -> Bool {
         guard patternMatch(query: request.query),
               patternMatch(headers: request.headers),
               await patternMatch(body: request.bodySequence) else { return false }
@@ -257,7 +257,7 @@ private extension HTTPRoute {
         }
     }
 
-    nonisolated(nonsending) func patternMatch(body request: HTTPBodySequence) async -> Bool {
+    func patternMatch(body request: HTTPBodySequence) async -> Bool {
         guard let body = body else { return true }
 
         guard request.canReplay else {

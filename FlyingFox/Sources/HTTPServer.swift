@@ -79,20 +79,20 @@ public final actor HTTPServer {
         handlers.withLock { $0.appendRoute(route, to: handler) }
     }
 
-    public func appendRoute(_ route: HTTPRoute, handler: @Sendable @escaping (HTTPRequest) async throws -> HTTPResponse) {
+    public func appendRoute(_ route: HTTPRoute, handler: @Sendable @escaping @concurrent (HTTPRequest) async throws -> HTTPResponse) {
         handlers.withLock { $0.appendRoute(route, handler: handler) }
     }
 
     public func appendRoute<each P: HTTPRouteParameterValue>(
         _ route: HTTPRoute,
-        handler: @Sendable @escaping (HTTPRequest, repeat each P) async throws -> HTTPResponse
+        handler: @Sendable @escaping @concurrent (HTTPRequest, repeat each P) async throws -> HTTPResponse
     ) {
         handlers.withLock { $0.appendRoute(route, handler: handler) }
     }
 
     public func appendRoute<each P: HTTPRouteParameterValue>(
         _ route: HTTPRoute,
-        handler: @Sendable @escaping (repeat each P) async throws -> HTTPResponse
+        handler: @Sendable @escaping @concurrent (repeat each P) async throws -> HTTPResponse
     ) {
         handlers.withLock { $0.appendRoute(route, handler: handler) }
     }
@@ -342,7 +342,7 @@ public final actor HTTPServer {
         return root
     }
 
-    private static func makeRootHandler(to closure: @Sendable @escaping (HTTPRequest) async throws -> HTTPResponse) -> RoutedHTTPHandler {
+    private static func makeRootHandler(to closure: @Sendable @escaping @concurrent (HTTPRequest) async throws -> HTTPResponse) -> RoutedHTTPHandler {
         var root = RoutedHTTPHandler()
         root.appendRoute("*", to: ClosureHTTPHandler(closure))
         return root
@@ -376,7 +376,7 @@ public extension HTTPServer {
     init(port: UInt16,
          timeout: TimeInterval = 15,
          logger: any Logging = defaultLogger(),
-         handler: @Sendable @escaping (HTTPRequest) async throws -> HTTPResponse) {
+         handler: @Sendable @escaping @concurrent (HTTPRequest) async throws -> HTTPResponse) {
         let config = Configuration(
             port: port,
             timeout: timeout,
@@ -400,7 +400,7 @@ public extension HTTPServer {
     func appendRoute(
         _ path: String,
         for methods: some Sequence<HTTPMethod>,
-        handler: @Sendable @escaping (HTTPRequest) async throws -> HTTPResponse
+        handler: @Sendable @escaping @concurrent (HTTPRequest) async throws -> HTTPResponse
     ) {
         let route = HTTPRoute(methods: methods, path: path)
         handlers.withLock { $0.appendRoute(route, handler: handler) }
