@@ -19,9 +19,9 @@
 /// This is consuming, not replaying: each byte is returned to exactly one
 /// `next()` / `nextBuffer(suggested:)` call across all iterators.
 package struct AsyncBufferingSequence<Base>: AsyncBufferedSequence, Sendable
-where Base: AsyncBufferedSequence, Base.Element: Sendable {
+where Base: AsyncBufferedSequence, Base.Element == UInt8 {
 
-    package typealias Element = Base.Element
+    package typealias Element = UInt8
 
     private let storage: Storage
 
@@ -34,7 +34,7 @@ where Base: AsyncBufferedSequence, Base.Element: Sendable {
     }
 
     package struct AsyncIterator: AsyncBufferedIteratorProtocol {
-        package typealias Buffer = ArraySlice<Element>
+        package typealias Buffer = ArraySlice<UInt8>
 
         private let storage: Storage
 
@@ -42,11 +42,11 @@ where Base: AsyncBufferedSequence, Base.Element: Sendable {
             self.storage = storage
         }
 
-        package mutating func next() async throws -> Element? {
+        package mutating func next() async throws -> UInt8? {
             try await storage.popOne()
         }
 
-        package mutating func nextBuffer(suggested count: Int) async throws -> ArraySlice<Element>? {
+        package mutating func nextBuffer(suggested count: Int) async throws -> ArraySlice<UInt8>? {
             try await storage.popBuffer(suggested: count)
         }
     }
@@ -64,8 +64,9 @@ extension AsyncBufferingSequence {
     final actor Storage {
 
         private var iterator: Base.AsyncIterator?    // nil after EOF (or transiently during refill)
-        private var buffer: [Element] = []
-        private var consumed: Int = 0
+        // The bytes are kept in a type that isn't generic, so the code reading them
+        // needs no specialising for each `Base`.
+        private var buffer = BufferedBytes()
         private let suggestedBufferSize: Int
 
         init(base: Base, suggestedBufferSize: Int) {
@@ -73,44 +74,34 @@ extension AsyncBufferingSequence {
             self.suggestedBufferSize = suggestedBufferSize
         }
 
-        private var available: Int { buffer.count - consumed }
-
-        func popOne() async throws -> Element? {
-            if available == 0, try await refill(suggested: suggestedBufferSize) == false {
+        func popOne() async throws -> UInt8? {
+            if buffer.isEmpty, try await refill(suggested: suggestedBufferSize) == false {
                 return nil
             }
-            let element = buffer[consumed]
-            consumed += 1
-            return element
+            return buffer.popFirst()
         }
 
-        func popBuffer(suggested count: Int) async throws -> ArraySlice<Element>? {
+        func popBuffer(suggested count: Int) async throws -> ArraySlice<UInt8>? {
             guard count > 0 else { return [] }
-            if available == 0,
+            if buffer.isEmpty,
                try await refill(suggested: Swift.max(count, suggestedBufferSize)) == false {
                 return nil
             }
-            let take = Swift.min(count, available)
-            let slice = buffer[consumed..<(consumed + take)]
-            consumed += take
-            return slice
+            return buffer.popFirst(count)
         }
 
-        /// Calls `body` with the buffered elements, refilling the buffer until `body` returns a
-        /// result along with the number of elements it consumed. At the end of the base sequence
+        /// Calls `body` with the buffered bytes, refilling the buffer until `body` returns a
+        /// result along with the number of bytes it consumed. At the end of the base sequence
         /// `body` is called once more with `isComplete` true; if it still returns nil, so does `scan`.
         func scan<T: Sendable>(
-            _ body: @Sendable (_ buffer: ArraySlice<Element>, _ isComplete: Bool) throws -> (consumed: Int, result: T)?
+            _ body: @Sendable (_ buffer: ArraySlice<UInt8>, _ isComplete: Bool) throws -> (consumed: Int, result: T)?
         ) async throws -> T? {
             while true {
-                if let (count, result) = try body(buffer[consumed...], false) {
-                    consumed += count
+                if let result = try buffer.scan(body, isComplete: false) {
                     return result
                 }
                 if try await refill(suggested: suggestedBufferSize, keepingAvailable: true) == false {
-                    guard let (count, result) = try body(buffer[consumed...], true) else { return nil }
-                    consumed += count
-                    return result
+                    return try buffer.scan(body, isComplete: true)
                 }
             }
         }
@@ -132,24 +123,60 @@ extension AsyncBufferingSequence {
                 return false   // EOF, iterator stays nil
             }
             iterator = iter
-            if keepingAvailable && available > 0 {
-                buffer.removeFirst(consumed)
-            } else {
-                buffer.removeAll(keepingCapacity: true)
-            }
-            buffer.append(contentsOf: chunk)
-            consumed = 0
+            buffer.append(chunk, keepingAvailable: keepingAvailable)
             return true
         }
     }
 }
 
 extension AsyncBufferingSequence {
-    /// Calls `body` with the buffered elements, in place, until it returns a result and the number
-    /// of elements it consumed. See `Storage.scan(_:)`.
+    /// Calls `body` with the buffered bytes, in place, until it returns a result and the number
+    /// of bytes it consumed. See `Storage.scan(_:)`.
     package func scanBuffer<T: Sendable>(
-        _ body: @Sendable (_ buffer: ArraySlice<Element>, _ isComplete: Bool) throws -> (consumed: Int, result: T)?
+        _ body: @Sendable (_ buffer: ArraySlice<UInt8>, _ isComplete: Bool) throws -> (consumed: Int, result: T)?
     ) async throws -> T? {
         try await storage.scan(body)
+    }
+}
+
+/// The bytes an `AsyncBufferingSequence` has read from its base and not yet returned.
+private struct BufferedBytes: Sendable {
+    private var bytes = [UInt8]()
+    private var consumed = 0
+
+    private var available: Int { bytes.count - consumed }
+
+    var isEmpty: Bool { available == 0 }
+
+    mutating func popFirst() -> UInt8? {
+        guard available > 0 else { return nil }
+        defer { consumed += 1 }
+        return bytes[consumed]
+    }
+
+    mutating func popFirst(_ count: Int) -> ArraySlice<UInt8>? {
+        guard available > 0 else { return nil }
+        let take = Swift.min(count, available)
+        defer { consumed += take }
+        return bytes[consumed..<(consumed + take)]
+    }
+
+    mutating func scan<T>(
+        _ body: (_ buffer: ArraySlice<UInt8>, _ isComplete: Bool) throws -> (consumed: Int, result: T)?,
+        isComplete: Bool
+    ) throws -> T? {
+        guard let (count, result) = try body(bytes[consumed...], isComplete) else { return nil }
+        consumed += count
+        return result
+    }
+
+    mutating func append(_ chunk: some Collection<UInt8>, keepingAvailable: Bool) {
+        if keepingAvailable && available > 0 {
+            bytes.removeFirst(consumed)
+        } else {
+            bytes.removeAll(keepingCapacity: true)
+        }
+        bytes.append(contentsOf: chunk)
+        consumed = 0
     }
 }
