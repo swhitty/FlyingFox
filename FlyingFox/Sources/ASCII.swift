@@ -239,4 +239,20 @@ enum ASCII {
             return String(decoding: UnsafeBufferPointer(rebasing: buffer[..<count]), as: UTF8.self)
         }
     }
+
+    /// RFC 9110 §5.6.1 — whether a comma-separated list has `token` as an element, ignoring the
+    /// case of A–Z and the optional whitespace around each element. `token` must be lowercase.
+    static func list(_ list: String, contains token: String) -> Bool {
+        var list = list
+        return list.withUTF8 { utf8 in
+            var elements = ASCIIBytes(utf8.span)
+            while var element = elements.readElement(separatedBy: .comma) {
+                element.trim(.optionalWhitespace)
+                if element.equalsIgnoringCase(token) {
+                    return true
+                }
+            }
+            return false
+        }
+    }
 }
