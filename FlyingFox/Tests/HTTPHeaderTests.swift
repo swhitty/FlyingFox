@@ -73,4 +73,59 @@ struct HTTPHeadersTests {
         #expect(headers[.setCookie] == "Fish")
         #expect(headers.values(for: .setCookie) == ["Fish", "Chips"])
     }
+
+    // RFC 9110 §5.1 — field names are case-insensitive
+    @Test
+    func names_CompareIgnoringASCIICase() {
+        #expect(HTTPHeader("Content-Type") == HTTPHeader("content-type"))
+        #expect(HTTPHeader("Content-Type") == HTTPHeader("CONTENT-TYPE"))
+        #expect(HTTPHeader("Content-Type").hashValue == HTTPHeader("cONTENT-tYPE").hashValue)
+        #expect(HTTPHeader("Content-Type") != HTTPHeader("Content-Typf"))
+        #expect(HTTPHeader("Content-Type") != HTTPHeader("Content-Type "))
+        #expect(HTTPHeader("") == HTTPHeader(""))
+
+        var headers = [HTTPHeader: String]()
+        headers[HTTPHeader("Sec-WebSocket-Version")] = "13"
+        #expect(headers[HTTPHeader("sec-websocket-version")] == "13")
+        #expect(headers[.webSocketVersion] == "13")
+    }
+
+    @Test
+    func names_FoldOnlyLetters() {
+        // each pair differs only by the bit that separates A–Z from a–z
+        #expect(HTTPHeader("^") != HTTPHeader("~"))
+        #expect(HTTPHeader("@") != HTTPHeader("`"))
+        #expect(HTTPHeader("[") != HTTPHeader("{"))
+        #expect(HTTPHeader("_") != HTTPHeader("\u{7F}"))
+        #expect(HTTPHeader("a^") != HTTPHeader("A~"))
+        #expect(HTTPHeader("X-Café") == HTTPHeader("x-café"))
+        #expect(HTTPHeader("X-Café") != HTTPHeader("X-CAFÉ"))
+        #expect(HTTPHeader("Kelvin") != HTTPHeader("\u{212A}elvin"))
+    }
+
+    @Test
+    func rawValue_IsKeptAsWritten() {
+        var header = HTTPHeader("Content-Type")
+        #expect(header.rawValue == "Content-Type")
+        #expect(HTTPHeader(rawValue: "X-FISH").rawValue == "X-FISH")
+
+        header.rawValue = "ETag"
+        #expect(header.rawValue == "ETag")
+        #expect(header == HTTPHeader("etag"))
+        #expect(header.hashValue == HTTPHeader("ETAG").hashValue)
+        #expect(header != HTTPHeader("content-type"))
+    }
+
+    @Test
+    func lowercased_FoldsOnlyASCIILetters() {
+        #expect(ASCII.lowercased("") == "")
+        #expect(ASCII.lowercased("fish") == "fish")
+        #expect(ASCII.lowercased("Fish-AND-Chips-09") == "fish-and-chips-09")
+        #expect(ASCII.lowercased("@[\\]^_`{|}~") == "@[\\]^_`{|}~")
+        #expect(ASCII.lowercased("CAFÉ Ünïcode") == "cafÉ Ünïcode")
+        for byte in UInt8.min...UInt8.max {
+            let isUpper = (0x41...0x5A).contains(byte)
+            #expect(ASCII.lowercased(byte) == (isUpper ? byte + 0x20 : byte))
+        }
+    }
 }

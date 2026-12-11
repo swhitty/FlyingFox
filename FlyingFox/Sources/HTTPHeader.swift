@@ -29,13 +29,18 @@
 //  SOFTWARE.
 //
 
-import Foundation
-
 public struct HTTPHeader: Sendable, RawRepresentable, Hashable {
-    public var rawValue: String
+    public var rawValue: String {
+        didSet { folded = ASCII.lowercased(rawValue) }
+    }
+
+    // RFC 9110 §5.1 — field names are case-insensitive. The name with A–Z folded to a–z, made
+    // once so that comparing and hashing don't fold it again.
+    private var folded: String
 
     public init(rawValue: String) {
         self.rawValue = rawValue
+        self.folded = ASCII.lowercased(rawValue)
     }
 
     public init(_ rawValue: String) {
@@ -43,11 +48,11 @@ public struct HTTPHeader: Sendable, RawRepresentable, Hashable {
     }
 
     public func hash(into hasher: inout Hasher) {
-        rawValue.lowercased().hash(into: &hasher)
+        folded.hash(into: &hasher)
     }
 
     public static func == (lhs: HTTPHeader, rhs: HTTPHeader) -> Bool {
-        lhs.rawValue.caseInsensitiveCompare(rhs.rawValue) == .orderedSame
+        lhs.folded == rhs.folded
     }
 }
 

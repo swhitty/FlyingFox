@@ -223,4 +223,20 @@ enum ASCII {
         // only the letters: folding with `| 0x20` alone would also make `^` equal `~`
         (UInt8(ascii: "A")...UInt8(ascii: "Z")).contains(byte) ? byte | 0x20 : byte
     }
+
+    /// Folds A–Z to a–z, leaving every other character as it is.
+    static func lowercased(_ string: String) -> String {
+        let utf8 = string.utf8
+        guard utf8.contains(where: { lowercased($0) != $0 }) else {
+            return string
+        }
+        return withUnsafeTemporaryAllocation(of: UInt8.self, capacity: utf8.count) { buffer in
+            var count = 0
+            for byte in utf8 {
+                buffer.initializeElement(at: count, to: lowercased(byte))
+                count += 1
+            }
+            return String(decoding: UnsafeBufferPointer(rebasing: buffer[..<count]), as: UTF8.self)
+        }
+    }
 }
