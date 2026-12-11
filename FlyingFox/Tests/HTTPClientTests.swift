@@ -29,14 +29,127 @@
 //  SOFTWARE.
 //
 
-#if canImport(Darwin)
 @testable import FlyingFox
 @testable import FlyingSocks
 import Foundation
 import Testing
+#if !canImport(Darwin)
+import Synchronization
+#endif
 
 struct HTTPClientTests {
 
+    @Test
+    func client_makes_request_with_local_address_IP4() async throws {
+        // given
+        let server = HTTPServer(address: .inet(port: 0))
+        let addresses = Mutex<(remote: HTTPRequest.Address?, local: HTTPRequest.Address?)>((nil, nil))
+        await server.appendRoute("POST /register") { req in
+            addresses.withLock { $0 = (req.remoteAddress, req.localAddress) }
+            return try await HTTPResponse(statusCode: .ok, body: req.bodyData)
+        }
+        let task = Task { try await server.run() }
+        defer { task.cancel() }
+        var client = HTTPClient()
+
+        // when
+        let port = try await server.waitForListeningPort()
+        var localAddress: HTTPRequest.Address?
+        let response = try await client.sendHTTPRequest(to: .inet(ip4: "127.0.0.1", port: port)) { address in
+            localAddress = address
+            return .make(method: .POST, path: "/register", body: Data("\(address)".utf8))
+        }
+
+        // then
+        let address = try #require(localAddress)
+        guard case let .ip4(ip, port: localPort) = address else {
+            Issue.record("expected an IPv4 address, got \(address)")
+            return
+        }
+        #expect(ip == "127.0.0.1")
+        #expect(localPort != 0)
+        #expect(response.statusCode == .ok)
+        #expect(try await response.bodyData == Data("\(address)".utf8))
+        #expect(addresses.copy().remote == address)
+        #expect(addresses.copy().local == .ip4("127.0.0.1", port: port))
+    }
+
+    #if !canImport(WinSDK)
+    // An unbound Unix domain socket has an unnamed local address on Darwin and Linux;
+    // Winsock isn't known to report one.
+    @Test
+    func client_makes_request_with_local_address_UnixSocket() async throws {
+        // given
+        let tempFile = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString.prefix(8)).sock")
+        let socketAddress = sockaddr_un.unix(path: tempFile.path)
+        try? Socket.unlink(socketAddress)
+        defer { try? Socket.unlink(socketAddress) }
+        let server = HTTPServer(address: socketAddress)
+        let localAddress = Mutex<HTTPRequest.Address?>(nil)
+        await server.appendRoute("*") { req in
+            localAddress.withLock { $0 = req.localAddress }
+            return HTTPResponse(statusCode: .accepted)
+        }
+        let task = Task { try await server.run() }
+        defer { task.cancel() }
+        var client = HTTPClient()
+
+        // when
+        try await server.waitUntilListening()
+        var clientAddress: HTTPRequest.Address?
+        let response = try await client.sendHTTPRequest(to: socketAddress) { address in
+            clientAddress = address
+            return .make()
+        }
+
+        // then
+        #expect(response.statusCode == .accepted)
+        #expect(clientAddress == .unix(""))
+        #expect(localAddress.copy() == .unix(tempFile.path))
+    }
+    #endif
+
+    @Test
+    func client_makes_request_on_callers_actor() async throws {
+        // given
+        let server = HTTPServer(address: .inet(port: 0))
+        await server.appendRoute("POST /register") { req in
+            try await HTTPResponse(statusCode: .ok, body: req.bodyData)
+        }
+        let task = Task { try await server.run() }
+        defer { task.cancel() }
+        let registrar = Registrar()
+
+        // when
+        let port = try await server.waitForListeningPort()
+        let response = try await registrar.register(to: port)
+
+        // then
+        let address = try #require(await registrar.localAddress)
+        #expect(response.statusCode == .ok)
+        #expect(try await response.bodyData == Data("\(address)".utf8))
+    }
+
+    @Test
+    func client_throws_error_from_makeRequest() async throws {
+        // given
+        let server = HTTPServer(address: .inet(port: 0))
+        let task = Task { try await server.run() }
+        defer { task.cancel() }
+        var client = HTTPClient()
+
+        // when
+        let port = try await server.waitForListeningPort()
+
+        // then
+        await #expect(throws: SocketError.disconnected) {
+            try await client.sendHTTPRequest(to: .inet(ip4: "127.0.0.1", port: port)) { _ in
+                throw SocketError.disconnected
+            }
+        }
+    }
+
+#if canImport(Darwin)
     @Test
     func client_sends_request() async throws {
         // given
@@ -74,5 +187,51 @@ struct HTTPClientTests {
         #expect(response.headers[HTTPHeader("X-Marker")] == "fish")
         #expect(try await response.bodyData == body)
     }
-}
+
+    @Test
+    func client_makes_request_with_local_address_IP6() async throws {
+        // given
+        let server = HTTPServer(address: .loopback(port: 0))
+        let remoteAddress = Mutex<HTTPRequest.Address?>(nil)
+        await server.appendRoute("*") { req in
+            remoteAddress.withLock { $0 = req.remoteAddress }
+            return HTTPResponse(statusCode: .accepted)
+        }
+        let task = Task { try await server.run() }
+        defer { task.cancel() }
+        var client = HTTPClient()
+
+        // when
+        let port = try await server.waitForListeningPort()
+        var localAddress: HTTPRequest.Address?
+        let response = try await client.sendHTTPRequest(to: .loopback(port: port)) { address in
+            localAddress = address
+            return .make()
+        }
+
+        // then
+        let address = try #require(localAddress)
+        guard case let .ip6(ip, port: localPort) = address else {
+            Issue.record("expected an IPv6 address, got \(address)")
+            return
+        }
+        #expect(ip == "::1")
+        #expect(localPort != 0)
+        #expect(response.statusCode == .accepted)
+        #expect(remoteAddress.copy() == address)
+    }
 #endif
+}
+
+private actor Registrar {
+    var localAddress: HTTPRequest.Address?
+
+    func register(to port: UInt16) async throws -> HTTPResponse {
+        var client = HTTPClient()
+        // the closure reads and writes the actor's state, so it must run on the actor
+        return try await client.sendHTTPRequest(to: .inet(ip4: "127.0.0.1", port: port)) { address in
+            localAddress = address
+            return .make(method: .POST, path: "/register", body: Data("\(address)".utf8))
+        }
+    }
+}

@@ -41,13 +41,32 @@ public struct HTTPClient: ~Copyable {
     public init() { }
 
     public mutating func sendHTTPRequest(_ request: HTTPRequest, to address: some SocketAddress) async throws -> HTTPResponse {
+        try await send(to: address) { _ in request }
+    }
 
+    /// Connects to `address`, then sends the request that `makeRequest` returns when it's
+    /// called with the connection's local address, which is the address the server sees as
+    /// the request's `remoteAddress`. `makeRequest` runs on the caller's actor. Throws if
+    /// the local address can't be read, or the error `makeRequest` throws.
+    public nonisolated(nonsending) mutating func sendHTTPRequest(
+        to address: some SocketAddress,
+        makeRequest: (_ localAddress: HTTPRequest.Address) async throws -> HTTPRequest
+    ) async throws -> HTTPResponse {
+        try await send(to: address) { socket in
+            try await makeRequest(.make(from: socket.socket.sockname()))
+        }
+    }
+
+    private nonisolated(nonsending) mutating func send(
+        to address: some SocketAddress,
+        makeRequest: (AsyncSocket) async throws -> HTTPRequest
+    ) async throws -> HTTPResponse {
         try? await _lastSocket?.close()
         _lastSocket = nil
 
         let socket = try await AsyncSocket.connected(to: address)
         _lastSocket = socket
-        try await socket.writeRequest(request)
+        try await socket.writeRequest(makeRequest(socket))
         // The socket carries this one response and nothing after it, so its bytes
         // can be read through a buffer. Unbuffered, the HTTP decoder pulls one byte
         // per syscall through `iterator.next()` while parsing the status line and
