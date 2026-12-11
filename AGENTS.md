@@ -93,7 +93,7 @@ What this means in practice:
 
 `FlyingSocks/Sources/Disconnected.swift` mirrors the `Disconnected` type from [SE-0538](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0538-disconnected.md), which arrives in the Synchronization module with Swift 6.5. Replace it with the standard library type once the minimum supported Swift version includes it.
 
-- Use it to store a non-`Sendable` value, for example in an actor, so it can later be taken out and sent across an isolation boundary. `AsyncBufferingSequence` and `AsyncSharedReplaySequence` store their base iterators this way, and take them out of the actor while calling the iterator's async `nextBuffer`.
+- Use it to store a non-`Sendable` value, for example in an actor, so it can later be taken out and sent across an isolation boundary. `withDeadline` uses it to return the body's result from the standard library's `withDeadline` on Swift 6.5.
 - Values only go in and out through `sending`, so the compiler checks the value really is disconnected. Prefer it to unchecked `@unchecked Sendable` boxes.
 - It's `~Copyable`, so it can't be a `Task`'s result type. `withDeadline` uses a private `UncheckedSendable` box for that one case.
 
