@@ -63,13 +63,13 @@ extension AsyncBufferingSequence {
     /// between iterators.
     final actor Storage {
 
-        private var iterator: Disconnected<Base.AsyncIterator>?    // nil after EOF (or transiently during refill)
+        private var iterator: Base.AsyncIterator?    // nil after EOF (or transiently during refill)
         private var buffer: [Element] = []
         private var consumed: Int = 0
         private let suggestedBufferSize: Int
 
         init(base: Base, suggestedBufferSize: Int) {
-            self.iterator = Disconnected(base.makeAsyncIterator())
+            self.iterator = base.makeAsyncIterator()
             self.suggestedBufferSize = suggestedBufferSize
         }
 
@@ -120,25 +120,24 @@ extension AsyncBufferingSequence {
         // runs. That call is nonsending, so it runs on the actor, which stays free for
         // other calls while it waits; a reentrant refill finds no iterator.
         private func refill(suggested count: Int, keepingAvailable: Bool = false) async throws -> Bool {
-            guard let stored = iterator.take() else { return false }
-            var iter = stored.consume()
-            let chunk: [Element]?
+            guard var iter = iterator.take() else { return false }
+            let chunk: Base.AsyncIterator.Buffer?
             do {
-                chunk = try await iter.nextElements(suggested: count)
+                chunk = try await iter.nextBuffer(suggested: count)
             } catch {
-                iterator = Disconnected(iter)
+                iterator = iter
                 throw error
             }
             guard let chunk, !chunk.isEmpty else {
                 return false   // EOF, iterator stays nil
             }
-            iterator = Disconnected(iter)
+            iterator = iter
             if keepingAvailable && available > 0 {
                 buffer.removeFirst(consumed)
-                buffer.append(contentsOf: chunk)
             } else {
-                buffer = chunk
+                buffer.removeAll(keepingCapacity: true)
             }
+            buffer.append(contentsOf: chunk)
             consumed = 0
             return true
         }

@@ -95,14 +95,14 @@ extension AsyncSharedReplaySequence {
         // Taken out of the actor while its mutating async `nextBuffer` runs. That call
         // is nonsending, so it runs on the actor, which stays free for other calls
         // while it waits.
-        private var iterator: Disconnected<Base.AsyncIterator>?
+        private var iterator: Base.AsyncIterator?
         private var failure: (any Error)?
         let bufferCount: Int?
 
         var buffer = [Element]()
 
         init(base: Base, count: Int?) {
-            self.iterator = Disconnected(base.makeAsyncIterator())
+            self.iterator = base.makeAsyncIterator()
             self.bufferCount = count
         }
 
@@ -189,18 +189,17 @@ extension AsyncSharedReplaySequence {
             }
         }
 
-        private func requestNextChunk(atMost count: Int) async throws -> (some Collection<Element>)? {
+        private func requestNextChunk(atMost count: Int) async throws -> Base.AsyncIterator.Buffer? {
             if let failure {
                 throw failure
             }
             // requestNextChunkIfRequired allows only one request at a time
-            guard let stored = iterator.take() else {
+            guard var iter = iterator.take() else {
                 throw SocketError.disconnected
             }
-            var iter = stored.consume()
             do {
-                let chunk = try await iter.nextElements(suggested: count)
-                iterator = Disconnected(iter)
+                let chunk = try await iter.nextBuffer(suggested: count)
+                iterator = iter
                 return chunk
             } catch {
                 failure = error
