@@ -37,20 +37,13 @@ struct HTTPDecoder {
     var sharedRequestBufferSize: Int
     var sharedRequestReplaySize: Int
 
-    func decodeRequest(from bytes: some AsyncBufferedSequence<UInt8>) async throws -> HTTPRequest {
-        let status: String
-        let headers: [HTTPHeader: String]
-        if let scanning = bytes as? any AsyncBufferScanning {
-            // read the status line and headers from the buffer in one pass
-            guard let head = try await scanning.scanBuffer(Self.scanHead) else {
-                throw SequenceTerminationError()
-            }
-            status = try Self.makeString(from: head.status)
-            headers = try Self.makeHeaders(from: head.headers)
-        } else {
-            status = try await bytes.lines.takeNext()
-            headers = try await readHeaders(from: bytes)
+    func decodeRequest<Base>(from bytes: AsyncBufferingSequence<Base>) async throws -> HTTPRequest where Base.Element == UInt8 {
+        // read the status line and headers from the buffer in one pass
+        guard let head = try await bytes.scanBuffer(Self.scanHead) else {
+            throw SequenceTerminationError()
         }
+        let status = try Self.makeString(from: head.status)
+        let headers = try Self.makeHeaders(from: head.headers)
         let comps = status
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .split(separator: " ", maxSplits: 2, omittingEmptySubsequences: true)

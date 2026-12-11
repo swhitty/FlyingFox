@@ -144,18 +144,11 @@ extension AsyncBufferingSequence {
     }
 }
 
-/// A byte sequence whose buffered bytes can be scanned in place, without reading them one at a time.
-package protocol AsyncBufferScanning: Sendable {
-    /// Calls `body` with the buffered bytes until it returns a result and the number of bytes it consumed.
-    /// See `AsyncBufferingSequence.Storage.scan(_:)`.
-    func scanBuffer<T: Sendable>(
-        _ body: @Sendable (_ buffer: ArraySlice<UInt8>, _ isComplete: Bool) throws -> (consumed: Int, result: T)?
-    ) async throws -> T?
-}
-
-extension AsyncBufferingSequence: AsyncBufferScanning where Base.Element == UInt8 {
+extension AsyncBufferingSequence {
+    /// Calls `body` with the buffered elements, in place, until it returns a result and the number
+    /// of elements it consumed. See `Storage.scan(_:)`.
     package func scanBuffer<T: Sendable>(
-        _ body: @Sendable (_ buffer: ArraySlice<UInt8>, _ isComplete: Bool) throws -> (consumed: Int, result: T)?
+        _ body: @Sendable (_ buffer: ArraySlice<Element>, _ isComplete: Bool) throws -> (consumed: Int, result: T)?
     ) async throws -> T? {
         try await storage.scan(body)
     }
