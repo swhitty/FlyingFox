@@ -73,19 +73,20 @@ extension AsyncBufferingSequence {
     ///
     /// Designed for *serial* consumption (e.g. one connection's parser at a time). A read
     /// the buffer can satisfy takes its bytes under the lock and returns without
-    /// suspending. The lock can't be held while waiting for the base, so a refill takes
-    /// the base iterator out, awaits it, then puts it back along with its bytes; a
-    /// second read that needs the base during that time is a programmer error.
+    /// suspending. The lock can't be held while waiting for the base, so a refill marks
+    /// the buffer as reading, awaits the base, then appends its bytes; a second read
+    /// that needs the base during that time is a programmer error.
     final class Storage: Sendable {
 
         // The bytes are kept apart from the generic base iterator, so the code reading
         // them is not generic and needs no specialising for each `Base`.
         private let buffer = Mutex(BufferedBytes())
-        private let iterator: Mutex<Disconnected<Base.AsyncIterator>?>    // nil during a refill, and after the end
         private let suggestedBufferSize: Int
+        // Only the read that began under the buffer's lock uses the iterator, until it ends there.
+        private nonisolated(unsafe) var iterator: Base.AsyncIterator?    // nil after the end
 
         init(base: Base, suggestedBufferSize: Int) {
-            self.iterator = Mutex(Disconnected(base.makeAsyncIterator()))
+            self.iterator = base.makeAsyncIterator()
             self.suggestedBufferSize = suggestedBufferSize
         }
 
@@ -121,30 +122,21 @@ extension AsyncBufferingSequence {
 
         // Returns true when bytes were pulled into the buffer, false at the end of the base.
         private func refill(suggested count: Int, keepingAvailable: Bool = false) async throws -> Bool {
-            guard var iterator = iterator.withLock({ $0.take()?.consume() }) else {
-                precondition(buffer.withLock { $0.isFinished }, "AsyncBufferingSequence supports one reader at a time")
-                return false
+            guard buffer.withLock({ $0.beginRead() }) else { return false }
+            var chunk: Base.AsyncIterator.Buffer?
+            var isFinished = false
+            defer {
+                buffer.withLock {
+                    $0.endRead(appending: chunk, keepingAvailable: keepingAvailable, isFinished: isFinished)
+                }
             }
-            let chunk: Base.AsyncIterator.Buffer?
-            do {
-                chunk = try await iterator.nextBuffer(suggested: count)
-            } catch {
-                restore(iterator)
-                throw error
-            }
+            chunk = try await iterator?.nextBuffer(suggested: count)
             guard let chunk, !chunk.isEmpty else {
-                buffer.withLock { $0.isFinished = true }
+                iterator = nil
+                isFinished = true
                 return false
             }
-            // the chunk shares the iterator's isolation region, so it is copied before the iterator is sent back
-            buffer.withLock { $0.append(chunk, keepingAvailable: keepingAvailable) }
-            restore(iterator)
             return true
-        }
-
-        private func restore(_ iterator: sending Base.AsyncIterator) {
-            var restored = Optional(Disconnected(iterator))
-            self.iterator.withLock { $0 = restored.take() }
         }
     }
 }
@@ -153,9 +145,31 @@ extension AsyncBufferingSequence {
 private struct BufferedBytes: Sendable {
     private var bytes = [UInt8]()
     private var consumed = 0
-    var isFinished = false
+    private var isReading = false
+    private var isFinished = false
 
     private var available: Int { bytes.count - consumed }
+
+    /// Returns false once the base has ended. Beginning a read during another is a programmer error.
+    mutating func beginRead() -> Bool {
+        guard !isFinished else { return false }
+        precondition(!isReading, "AsyncBufferingSequence supports one reader at a time")
+        isReading = true
+        return true
+    }
+
+    mutating func endRead(appending chunk: (some Collection<UInt8>)?, keepingAvailable: Bool, isFinished: Bool) {
+        isReading = false
+        self.isFinished = isFinished
+        guard let chunk, !chunk.isEmpty else { return }
+        if keepingAvailable && available > 0 {
+            bytes.removeFirst(consumed)
+        } else {
+            bytes.removeAll(keepingCapacity: true)
+        }
+        bytes.append(contentsOf: chunk)
+        consumed = 0
+    }
 
     mutating func popFirst() -> UInt8? {
         guard available > 0 else { return nil }
@@ -174,15 +188,5 @@ private struct BufferedBytes: Sendable {
         guard let count = try body(bytes[consumed...], isComplete) else { return false }
         consumed += count
         return true
-    }
-
-    mutating func append(_ chunk: some Collection<UInt8>, keepingAvailable: Bool) {
-        if keepingAvailable && available > 0 {
-            bytes.removeFirst(consumed)
-        } else {
-            bytes.removeAll(keepingCapacity: true)
-        }
-        bytes.append(contentsOf: chunk)
-        consumed = 0
     }
 }
