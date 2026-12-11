@@ -114,6 +114,27 @@ struct HTTPRequestTests {
         #expect(request.shouldKeepAlive)
     }
 
+    @Test(arguments: [
+        ("close", true), ("Close", true), ("CLOSE", true), (" close ", true), ("\tclose\t", true),
+        ("keep-alive, close", true), ("keep-alive,close", true), ("close,keep-alive", true),
+        ("upgrade,,close", true), (",close,", true), ("close, close", true),
+        ("", false), (",", false), (" , ", false), ("keep-alive", false), ("closed", false),
+        ("clos", false), ("c lose", false), ("close;q=1", false), ("close\r", false),
+        ("close\u{00A0}", false), ("Ünïcode", false), ("Ünïcode, close", true)
+    ])
+    func connectionList_ContainsClose(value: String, expected: Bool) {
+        #expect(ASCII.list(value, contains: "close") == expected)
+    }
+
+    @Test
+    func connectionList_FoldsOnlyLetters() {
+        #expect(ASCII.list("Keep-Alive", contains: "keep-alive"))
+        #expect(!ASCII.list("keep\u{0D}alive", contains: "keep-alive"))
+        #expect(ASCII.list("a^", contains: "a^"))
+        #expect(!ASCII.list("a~", contains: "a^"))
+        #expect(!ASCII.list("a\u{1E}", contains: "a^"))
+    }
+
     // RFC 9110 §7.6.1 — Connection is a comma-separated list of options.
     @Test
     func http11_keepsAlive_withMultiTokenConnectionHeader() {

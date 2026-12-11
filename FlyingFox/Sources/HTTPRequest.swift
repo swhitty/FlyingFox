@@ -138,12 +138,11 @@ extension HTTPRequest {
     // RFC 9112 §9.3 — HTTP/1.1 connections persist unless `Connection: close`;
     // HTTP/1.0 connections close unless `Connection: keep-alive` is present.
     var shouldKeepAlive: Bool {
-        let tokens = (headers[.connection] ?? "")
-            .split(separator: ",")
-            .map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+        // RFC 9110 §7.6.1 — Connection is a comma-separated list of case-insensitive tokens.
+        let connection = headers[.connection] ?? ""
         if version == .http11 {
-            return !tokens.contains("close")
+            return !ASCII.list(connection, contains: "close")
         }
-        return tokens.contains("keep-alive")
+        return ASCII.list(connection, contains: "keep-alive")
     }
 }
