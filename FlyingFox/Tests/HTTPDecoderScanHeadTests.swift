@@ -34,8 +34,8 @@
 import Foundation
 import Testing
 
-/// Decodes the same bytes through a buffering sequence, which scans the head in one pass,
-/// and through the byte-at-a-time path, and expects the same requests from both.
+/// Decodes the same bytes with `decodeRequest`, which scans the head from the buffer in one pass,
+/// and with a reference decoder that reads it line by line, and expects the same requests from both.
 struct HTTPDecoderScanHeadTests {
 
     static let inputs: [String] = [
@@ -56,10 +56,14 @@ struct HTTPDecoderScanHeadTests {
     @Test(arguments: inputs, [1, 3, 4096])
     func scannedHead_MatchesLines(input: String, bufferSize: Int) async {
         let data = Data(input.utf8)
-        let expected = await decodeAll(from: ConsumingAsyncSequence(data))
+        let expected = await decodeAll(from: ConsumingAsyncSequence(data)) {
+            try await HTTPDecoder.make().decodeRequestByLines(from: $0)
+        }
         let actual = await decodeAll(
             from: AsyncBufferingSequence(ConsumingAsyncSequence(data), suggestedBufferSize: bufferSize)
-        )
+        ) {
+            try await HTTPDecoder.make().decodeRequest(from: $0)
+        }
         #expect(actual == expected)
     }
 
@@ -68,20 +72,27 @@ struct HTTPDecoderScanHeadTests {
         var data = Data("GET / HTTP/1.1\r\nFish: ".utf8)
         data.append(contentsOf: [0xFF, 0xFE])
         data.append(contentsOf: Data("\r\n\r\n".utf8))
-        let expected = await decodeAll(from: ConsumingAsyncSequence(data))
+        let expected = await decodeAll(from: ConsumingAsyncSequence(data)) {
+            try await HTTPDecoder.make().decodeRequestByLines(from: $0)
+        }
         let actual = await decodeAll(
             from: AsyncBufferingSequence(ConsumingAsyncSequence(data), suggestedBufferSize: bufferSize)
-        )
+        ) {
+            try await HTTPDecoder.make().decodeRequest(from: $0)
+        }
         #expect(actual == expected)
         #expect(actual.last?.hasPrefix("error") == true)
     }
 
     // Decodes requests until the sequence ends or decoding fails, describing each outcome.
-    private func decodeAll(from bytes: some AsyncBufferedSequence<UInt8> & Sendable) async -> [String] {
+    private func decodeAll<S: AsyncBufferedSequence<UInt8>>(
+        from bytes: S,
+        using decode: (S) async throws -> HTTPRequest
+    ) async -> [String] {
         var results = [String]()
         for _ in 0..<4 {
             do {
-                let request = try await HTTPDecoder.make().decodeRequest(from: bytes)
+                let request = try await decode(bytes)
                 let body = try await request.bodyData
                 let headers = request.headers
                     .map { "\($0.key.rawValue.lowercased())=\($0.value)" }
@@ -95,5 +106,32 @@ struct HTTPDecoderScanHeadTests {
             }
         }
         return results
+    }
+}
+
+private extension HTTPDecoder {
+
+    // Reads the status line and headers one line at a time, as a reference for `decodeRequest`.
+    func decodeRequestByLines(from bytes: some AsyncBufferedSequence<UInt8>) async throws -> HTTPRequest {
+        let status = try await bytes.collectStrings(separatedBy: "\n").takeNext()
+        let headers = try await readHeaders(from: bytes)
+        let comps = status
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .split(separator: " ", maxSplits: 2, omittingEmptySubsequences: true)
+        guard comps.count == 3 else {
+            throw Error("No HTTP Method")
+        }
+        let body = try await readBody(
+            from: bytes,
+            contentLength: headers[.contentLength],
+            transferEncoding: headers[.transferEncoding]
+        )
+        return HTTPRequest(
+            method: HTTPMethod(String(comps[0])),
+            version: HTTPVersion(String(comps[2])),
+            target: makeTarget(from: comps[1]),
+            headers: HTTPHeaders(headers),
+            body: body
+        )
     }
 }

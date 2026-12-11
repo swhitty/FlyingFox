@@ -40,7 +40,7 @@ struct HTTPConnection: Sendable {
     private let decoder: HTTPDecoder
     private let logger: any Logging
     private let webSocketMaxFrameSize: Int
-    let requests: HTTPRequestSequence<AsyncBufferingSequence<AsyncSocketReadSequence>>
+    let requests: HTTPRequestSequence<AsyncSocketReadSequence>
 
     init(socket: AsyncSocket, decoder: HTTPDecoder, logger: some Logging, webSocketMaxFrameSize: Int) {
         self.socket = socket
@@ -133,9 +133,9 @@ extension HTTPConnection: Hashable {
     }
 }
 
-actor HTTPRequestSequence<S: AsyncBufferedSequence & Sendable>: AsyncSequence, AsyncIteratorProtocol where S.Element == UInt8 {
+actor HTTPRequestSequence<Base: AsyncBufferedSequence>: AsyncSequence, AsyncIteratorProtocol where Base.Element == UInt8 {
     typealias Element = HTTPRequest
-    private let bytes: S
+    private let bytes: AsyncBufferingSequence<Base>
     private let remoteAddress: HTTPRequest.Address?
     private let localAddress: HTTPRequest.Address?
     private let decoder: HTTPDecoder
@@ -143,7 +143,7 @@ actor HTTPRequestSequence<S: AsyncBufferedSequence & Sendable>: AsyncSequence, A
     private var isComplete: Bool
     private var task: Task<Element, any Error>?
 
-    init(bytes: S, decoder: HTTPDecoder, remoteAddress: Socket.Address?, localAddress: Socket.Address?) {
+    init(bytes: AsyncBufferingSequence<Base>, decoder: HTTPDecoder, remoteAddress: Socket.Address?, localAddress: Socket.Address?) {
         self.bytes = bytes
         self.decoder = decoder
         self.remoteAddress = remoteAddress.map(HTTPRequest.Address.make)
