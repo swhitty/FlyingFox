@@ -221,7 +221,7 @@ public final actor HTTPServer {
 
     @TaskLocal static var preferConnectionsDiscarding = true
 
-    private func listenForConnections(on socket: AsyncSocket) async throws {
+    @concurrent private func listenForConnections(on socket: AsyncSocket) async throws {
         if #available(macOS 14.0, iOS 17.0, tvOS 17.0, watchOS 10.0, *), Self.preferConnectionsDiscarding {
             try await listenForConnectionsDiscarding(on: socket)
         } else {
@@ -230,7 +230,7 @@ public final actor HTTPServer {
     }
 
     @available(macOS 14.0, iOS 17.0, tvOS 17.0, watchOS 10.0, *)
-    private func listenForConnectionsDiscarding(on socket: AsyncSocket) async throws {
+    @concurrent private func listenForConnectionsDiscarding(on socket: AsyncSocket) async throws {
         try await withThrowingDiscardingTaskGroup { group in
             for try await socket in socket.sockets {
                 group.addTask {
@@ -244,7 +244,7 @@ public final actor HTTPServer {
     @available(macOS, deprecated: 14.0, renamed: "listenForConnectionsDiscarding(on:)")
     @available(iOS, deprecated: 17.0, renamed: "listenForConnectionsDiscarding(on:)")
     @available(tvOS, deprecated: 17.0, renamed: "listenForConnectionsDiscarding(on:)")
-    private func listenForConnectionsFallback(on socket: AsyncSocket) async throws {
+    @concurrent private func listenForConnectionsFallback(on socket: AsyncSocket) async throws {
         try await withThrowingTaskGroup(of: Void.self) { group in
             for try await socket in socket.sockets {
                 group.addTask {
@@ -286,7 +286,7 @@ public final actor HTTPServer {
     }
 
     // Runs off the actor, so connections and their requests are handled in parallel.
-    private nonisolated func handleConnection(_ connection: HTTPConnection) async {
+    @concurrent private func handleConnection(_ connection: HTTPConnection) async {
         logger.logOpenConnection(connection)
         activeConnections.withLock { _ = $0.insert(connection) }
         do {
@@ -307,7 +307,7 @@ public final actor HTTPServer {
         logger.logCloseConnection(connection)
     }
 
-    nonisolated func handleRequest(_ request: HTTPRequest) async -> HTTPResponse {
+    @concurrent func handleRequest(_ request: HTTPRequest) async -> HTTPResponse {
         var response = await handleRequest(request, timeout: config.timeout)
         // Echo the request's Connection header on keep-alive responses, but only
         // if the handler did not set its own (e.g. WebSocket upgrade → "upgrade").
@@ -317,7 +317,7 @@ public final actor HTTPServer {
         return response
     }
 
-    nonisolated func handleRequest(_ request: HTTPRequest, timeout: TimeInterval) async -> HTTPResponse {
+    @concurrent func handleRequest(_ request: HTTPRequest, timeout: TimeInterval) async -> HTTPResponse {
         let handlers = handlers.withLock { $0 }
         do {
             // a handler still running at the deadline is cancelled; its error becomes a 500
