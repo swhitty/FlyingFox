@@ -171,7 +171,7 @@ public final actor HTTPServer {
         // once existing connections have completed
         try? await socket.close()
         for connection in connections {
-            await connection.complete()
+            connection.complete()
         }
         try? await task.getValue(cancelling: .afterTimeout(seconds: timeout))
     }

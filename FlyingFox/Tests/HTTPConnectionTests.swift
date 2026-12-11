@@ -97,6 +97,44 @@ struct HTTPConnectionTests {
     }
 
     @Test
+    func complete_EndsRequests_WhileWaitingForARequest() async throws {
+        let (s1, s2) = try await AsyncSocket.makePair()
+        let connection = HTTPConnection(socket: s1)
+
+        let task = Task {
+            let requests = connection.requests.makeAsyncIterator()
+            return try await requests.next()
+        }
+        try await Task.sleep(for: .milliseconds(50))
+        connection.complete()
+
+        #expect(try await task.value == nil)
+
+        try await s1.close()
+        try await s2.close()
+    }
+
+    @Test
+    func complete_LetsTheCurrentRequestFinish() async throws {
+        let (s1, s2) = try await AsyncSocket.makePair()
+        let connection = HTTPConnection(socket: s1)
+        try await s2.writeString("GET /hello HTTP/1.1\r\nConnection: keep-alive\r\n\r\n")
+
+        let requests = connection.requests.makeAsyncIterator()
+        #expect(try await requests.next()?.path == "/hello")
+
+        connection.complete()
+
+        #expect(!Task.isCancelled)
+        try await connection.sendResponse(.make(statusCode: .ok, headers: [.date: "Sun, 06 Nov 1994 08:49:37 GMT"]))
+        #expect(try await s2.readString(length: 17) == "HTTP/1.1 200 OK\r\n")
+        #expect(try await requests.next() == nil)
+
+        try await s1.close()
+        try await s2.close()
+    }
+
+    @Test
     func connectionResponse_IsSent() async throws {
         let (s1, s2) = try await AsyncSocket.makePair()
 
