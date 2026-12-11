@@ -42,10 +42,8 @@ struct HTTPDecoder {
         guard let head = try await bytes.scanBuffer(Self.scanHead) else {
             throw SequenceTerminationError()
         }
-        let status = try Self.makeString(from: head.status)
-        let headers = try Self.makeHeaders(from: head.headers)
-        let comps = status
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let headers = head.headers
+        let comps = head.status
             .split(separator: " ", maxSplits: 2, omittingEmptySubsequences: true)
         guard comps.count == 3 else {
             throw Error("No HTTP Method")
@@ -122,77 +120,111 @@ struct HTTPDecoder {
         return (path, query ?? [])
     }
 
-    @Sendable
-    func readHeader(from line: String) -> (header: HTTPHeader, value: String)? {
-        let comps = line.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: true)
-        guard comps.count > 1 else { return nil }
-        let name = comps[0].trimmingCharacters(in: .whitespacesAndNewlines)
-        let value = comps[1].trimmingCharacters(in: .whitespacesAndNewlines)
-        return (HTTPHeader(name), value)
+    func readHeader(from line: String) throws -> (header: HTTPHeader, value: String) {
+        try Self.readHeader(from: Array(line.utf8)[...])
+    }
+
+    static func readHeader(from line: ArraySlice<UInt8>) throws -> (header: HTTPHeader, value: String) {
+        try readHeader(from: ASCIIBytes(line.span))
+    }
+
+    /// Reads one header line, without its line feed.
+    ///
+    /// RFC 9112 §5 — `field-line = field-name ":" OWS field-value OWS`
+    static func readHeader(from line: consuming ASCIIBytes) throws -> (header: HTTPHeader, value: String) {
+        // RFC 9112 §2.2 — lines end with CRLF; a line split at its LF still has the CR.
+        line.removeLast(.carriageReturn)
+
+        // RFC 9110 §5.1 — `field-name = token`, and §5.6.2 — `token = 1*tchar`.
+        let name = line.readPrefix(of: .token)
+        guard line.read(.colon) else {
+            throw makeInvalidHeaderError(name: name, remaining: line)
+        }
+        guard !name.isEmpty else {
+            throw Error("Invalid Header: empty name")
+        }
+
+        // RFC 9110 §5.5 — a field value has no leading or trailing whitespace. CR, LF and NUL MUST
+        // be rejected or replaced, and no other control character but tab is valid. It may contain
+        // obs-text (0x80–0xFF), which is decoded as UTF-8.
+        line.trim(.optionalWhitespace)
+        guard !line.contains(.fieldValueControl) else {
+            throw Error("Invalid Header: control character in value")
+        }
+        return (HTTPHeader(name.makeRepairedString()), try line.makeString())
+    }
+
+    private static func makeInvalidHeaderError(name: borrowing ASCIIBytes, remaining: consuming ASCIIBytes) -> Error {
+        guard remaining.contains(.colon) else {
+            return Error("Invalid Header: missing colon")
+        }
+        // RFC 9112 §5.1 — a server MUST reject whitespace between the field name and the colon.
+        remaining.trimPrefix(.optionalWhitespace)
+        if !name.isEmpty, remaining.first == .colon {
+            return Error("Invalid Header: whitespace before colon")
+        }
+        return Error("Invalid Header: invalid name")
     }
 
     func readHeaders(from bytes: some AsyncBufferedSequence<UInt8>) async throws -> [HTTPHeader : String] {
         try await bytes
             .lines
             .prefix { $0 != "\r" && $0 != "" }
-            .compactMap(readHeader)
+            .map { try Self.readHeader(from: Array($0.utf8)[...]) }
             .reduce(into: [HTTPHeader: String]()) { $0[$1.header] = $1.value }
     }
 
-    /// The bytes of a message's status line and header lines, without their line feeds.
+    /// A message's status line, trimmed of whitespace, and its headers.
     struct Head: Sendable {
-        var status: [UInt8]
-        var headers: [[UInt8]]
+        var status: String
+        var headers: [HTTPHeader: String]
     }
 
-    /// Finds the status line and the header lines up to the first empty line, splitting lines the
-    /// same way `lines` does: on `\n`, keeping any `\r`, and ending at a line that is empty or `\r`.
+    /// Reads the status line and the header lines up to the first empty line from the buffer, in
+    /// place, splitting lines the same way `lines` does: on `\n`, keeping any `\r`, and ending at
+    /// a line that is empty or `\r`.
     /// Returns nil while the buffer holds no complete head and more bytes may come.
     @Sendable
-    static func scanHead(_ buffer: ArraySlice<UInt8>, isComplete: Bool) -> (consumed: Int, result: Head)? {
-        let newline = UInt8(ascii: "\n")
-        let start = buffer.startIndex
-        guard let statusEnd = buffer.firstIndex(of: newline) else {
-            guard isComplete, !buffer.isEmpty else { return nil }
-            return (buffer.count, Head(status: Array(buffer), headers: []))
+    static func scanHead(_ buffer: ArraySlice<UInt8>, isComplete: Bool) throws -> (consumed: Int, result: Head)? {
+        // find the end of the head first, so that nothing is parsed twice when it arrives in parts
+        guard let count = countHead(in: ASCIIBytes(buffer.span), isComplete: isComplete) else {
+            return nil
         }
 
-        var headers = [[UInt8]]()
-        var lineStart = statusEnd + 1
-        while true {
-            let lineEnd = buffer[lineStart...].firstIndex(of: newline)
-            let line = buffer[lineStart..<(lineEnd ?? buffer.endIndex)]
-            if lineEnd == nil && !isComplete {
-                return nil
-            }
-            let isEmptyLine = line.isEmpty || line.elementsEqual([UInt8(ascii: "\r")])
-            if !isEmptyLine {
-                headers.append(Array(line))
-            }
-            guard let lineEnd, !isEmptyLine else {
-                // the empty line, or the end of the sequence, ends the head
-                let end = lineEnd.map { $0 + 1 } ?? buffer.endIndex
-                return (end - start, Head(status: Array(buffer[start..<statusEnd]), headers: headers))
-            }
-            lineStart = lineEnd + 1
+        var head = ASCIIBytes(buffer.span.extracting(0..<count))
+        guard var status = head.readLine(allowingUnterminated: true) else {
+            return nil
         }
-    }
+        status.trim(.whitespace)
+        let statusLine = try status.makeString()
 
-    static func makeString(from bytes: [UInt8]) throws -> String {
-        guard let string = String(bytes: bytes, encoding: .utf8) else {
-            throw AsyncSequenceError("Invalid String Conversion")
-        }
-        return string
-    }
-
-    static func makeHeaders(from lines: [[UInt8]]) throws -> [HTTPHeader: String] {
         var headers = [HTTPHeader: String]()
-        for line in lines {
-            if let (header, value) = HTTPDecoder().readHeader(from: try makeString(from: line)) {
-                headers[header] = value
+        while let line = head.readLine(allowingUnterminated: true), !isEmptyLine(line) {
+            let (header, value) = try readHeader(from: line)
+            headers[header] = value
+        }
+        return (count, Head(status: statusLine, headers: headers))
+    }
+
+    /// The number of bytes up to and including the empty line that ends the head, or every byte
+    /// when the sequence ends first. Returns nil while the head is incomplete.
+    private static func countHead(in buffer: consuming ASCIIBytes, isComplete: Bool) -> Int? {
+        let count = buffer.count
+        // the status line
+        guard let _ = buffer.readLine() else {
+            return isComplete && count > 0 ? count : nil
+        }
+        while let line = buffer.readLine() {
+            if isEmptyLine(line) {
+                return count - buffer.count
             }
         }
-        return headers
+        // the last line has no line feed
+        return isComplete ? count : nil
+    }
+
+    private static func isEmptyLine(_ line: borrowing ASCIIBytes) -> Bool {
+        line.isEmpty || (line.count == 1 && line.first == .carriageReturn)
     }
 
     func readBody(

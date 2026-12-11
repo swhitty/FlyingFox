@@ -50,6 +50,11 @@ struct HTTPDecoderScanHeadTests {
         "GET /a HTTP/1.1\r\nA: 1\r\n\r\nGET /b HTTP/1.1\r\nB: 2\r\n\r\n",
         "POST /a HTTP/1.1\r\nContent-Length: 2\r\n\r\nhiGET /b HTTP/1.1\r\n\r\n",
         "GET /a HTTP/1.1\r\n   \r\nB: 2\r\n\r\n",
+        "GET /a HTTP/1.1\r\nA : 1\r\n\r\n",
+        "GET /a HTTP/1.1\r\n: 1\r\n\r\n",
+        "GET /a HTTP/1.1\r\nA: 1\r2\r\n\r\n",
+        "  GET   /a  HTTP/1.1 extra \t\r\nEmpty:\r\nBlank: \r\nA::b\r\nTab:\tv\t\r\n\r\n",
+        "GET /café HTTP/1.1\r\nFish: Chips\u{00A0}\r\nX: Crème\r\n\r\n",
         "",
     ]
 
