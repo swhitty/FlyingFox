@@ -77,6 +77,13 @@ final class TaskCanceller: Sendable {
         }
         guard isStarted else { throw CancellationError() }
 
+#if os(Linux) && !compiler(>=6.5)
+        // Before Swift 6.5, the Linux runtime runs a long-lived task that never yields about
+        // 10% slower under load: an HTTP server benchmark with 4 CPUs recovers it by yielding
+        // once per request. Swift 6.5 and Darwin show no gain.
+        await Task.yield()
+#endif
+
         let result: Result<T, any Error>
         do {
             result = .success(try await body())
