@@ -31,9 +31,6 @@
 
 import FlyingSocks
 import Foundation
-#if !canImport(Darwin)
-import Synchronization
-#endif
 
 struct HTTPConnection: Sendable {
 
@@ -138,25 +135,15 @@ extension HTTPConnection: Hashable {
 
 /// Decodes requests from a connection inline in the task iterating it.
 ///
-/// `complete()` ends the sequence, cancelling the task iterating it if that task is decoding a request.
-final class HTTPRequestSequence<Base: AsyncBufferedSequence>: AsyncSequence, AsyncIteratorProtocol, Sendable where Base.Element == UInt8 {
+/// `complete()` ends the sequence. A request being handled finishes; a task waiting
+/// for the next request is cancelled. Copies share the same state.
+struct HTTPRequestSequence<Base: AsyncBufferedSequence>: AsyncSequence, AsyncIteratorProtocol, Sendable where Base.Element == UInt8 {
     typealias Element = HTTPRequest
     private let bytes: AsyncBufferingSequence<Base>
     private let remoteAddress: HTTPRequest.Address?
     private let localAddress: HTTPRequest.Address?
     private let decoder: HTTPDecoder
-    private let state = Mutex(State())
-
-    private struct State {
-        var isComplete = false
-        var decoding: DecodingTask?
-    }
-
-    // The task inside `next()`, decoding a request. It is stored only while that task is
-    // inside `next()`, so it is alive whenever `complete()` cancels it.
-    private struct DecodingTask: @unchecked Sendable {
-        let task: UnsafeCurrentTask
-    }
+    private let canceller = TaskCanceller()
 
     init(bytes: AsyncBufferingSequence<Base>, decoder: HTTPDecoder, remoteAddress: Socket.Address?, localAddress: Socket.Address?) {
         self.bytes = bytes
@@ -166,54 +153,26 @@ final class HTTPRequestSequence<Base: AsyncBufferedSequence>: AsyncSequence, Asy
     }
 
     fileprivate func complete() {
-        state.withLock {
-            $0.isComplete = true
-            $0.decoding?.task.cancel()
-        }
+        canceller.cancel()
     }
 
     func makeAsyncIterator() -> HTTPRequestSequence { self }
 
     func next() async throws -> HTTPRequest? {
-        let isStarted = withUnsafeCurrentTask { task in
-            state.withLock {
-                guard !$0.isComplete else { return false }
-                $0.decoding = task.map(DecodingTask.init)
-                return true
-            }
-        }
-        guard isStarted else { return nil }
-
         do {
-            var request = try await decoder.decodeRequest(from: bytes)
-            let isComplete = state.withLock {
-                $0.decoding = nil
-                if !request.shouldKeepAlive {
-                    $0.isComplete = true
-                }
-                return $0.isComplete
-            }
-            // complete() may have cancelled this task once the request was read:
-            // stop rather than handle it in a cancelled task.
-            if isComplete && Task.isCancelled {
-                return nil
+            var request = try await canceller.run { try await decoder.decodeRequest(from: bytes) }
+            if !request.shouldKeepAlive {
+                // RFC 9112 §9.6: no further requests are read after `Connection: close`
+                canceller.cancel()
             }
             request.remoteAddress = remoteAddress
             request.localAddress = localAddress
             return request
         } catch SocketError.disconnected, is SequenceTerminationError {
-            state.withLock { $0.decoding = nil }
             return nil
-        } catch {
-            let isComplete = state.withLock {
-                $0.decoding = nil
-                return $0.isComplete
-            }
-            // complete() cancelled the decode: the sequence ends rather than fails.
-            if isComplete && error is CancellationError {
-                return nil
-            }
-            throw error
+        } catch is CancellationError where canceller.isCancelled {
+            // complete() was called: the sequence ends rather than fails
+            return nil
         }
     }
 }
