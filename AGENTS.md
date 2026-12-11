@@ -120,6 +120,22 @@ What this means in practice:
   - the body runs in a child task that inherits the caller's isolation (`isolation: isolated (any Actor)? = #isolation` stands in for `nonisolated(nonsending)`)
   - untyped `throws`, and a Copyable `Return`
 
+## Parsing bytes
+
+`FlyingFox/Sources/ASCII.swift` has `ASCIIBytes`, a cursor over a `Span<UInt8>` that reads HTTP head lines in place. Use it for any new parsing of message bytes, with its `CharacterSet`s for the RFC character classes.
+
+- **It's `~Copyable` and `~Escapable`**, which needs the experimental `Lifetimes` feature enabled in `Package.swift`.
+- **Annotate every method that changes `self`:**
+  - `@_lifetime(copy self)` when it returns an `ASCIIBytes`,
+  - `@_lifetime(self: copy self)` when it doesn't. Swift 6.2 requires this one; later compilers infer it, so only a Swift 6.2 build catches a missing one.
+- **Take `.span` from an `ArraySlice` held in a variable or parameter.** A span of a temporary, such as `array[...].span`, doesn't compile, and `Array.span` needs macOS 26.
+- **In tests, read plain values out before `#expect`.** The macro can't take an expression that uses an `ASCIIBytes`:
+
+  ```swift
+  let count = bytes.count
+  #expect(count == 2)
+  ```
+
 ## Socket pools and event queues
 
 `SocketPool` runs `EventQueue.getNotifications()` (a blocking `kevent` or `epoll_wait`) on its own serial `DispatchQueue`, using a copy of the queue struct.
