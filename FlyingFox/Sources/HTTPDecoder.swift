@@ -39,7 +39,13 @@ struct HTTPDecoder {
 
     func decodeRequest<Base>(from bytes: AsyncBufferingSequence<Base>) async throws -> HTTPRequest where Base.Element == UInt8 {
         // read the status line and headers from the buffer in one pass
-        guard let head = try await bytes.scanBuffer(Self.scanHead) else {
+        var head: Head?
+        _ = try await bytes.scanBuffer { buffer, isComplete in
+            guard let (consumed, result) = try Self.scanHead(buffer, isComplete: isComplete) else { return nil }
+            head = result
+            return consumed
+        }
+        guard let head else {
             throw SequenceTerminationError()
         }
         let headers = head.headers
