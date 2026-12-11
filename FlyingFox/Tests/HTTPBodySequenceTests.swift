@@ -33,6 +33,9 @@
 import FlyingSocks
 import Foundation
 import Testing
+#if !canImport(Darwin)
+import Synchronization
+#endif
 
 struct HTTPBodySequenceTests {
 
@@ -199,6 +202,18 @@ struct HTTPBodySequenceTests {
     }
 
     @Test
+    func forAwaitOnActor_ReadsOnTheActor() async throws {
+        guard #available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, visionOS 2.0, *) else { return }
+        let reader = BodyReader()
+        let recorder = IsolationRecorder()
+        let body = HTTPBodySequence(from: recorder, count: 6, suggestedBufferSize: 2)
+
+        #expect(try await reader.read(body) == Data([1, 2, 3, 4, 5, 6]))
+        #expect(recorder.isolations.count >= 3)
+        #expect(recorder.isolations.allSatisfy { $0 === reader })
+    }
+
+    @Test
     func filePayloadCanReplay() async throws {
         let sequence = try HTTPBodySequence(file: .fishJSON, suggestedBufferSize: 1)
 
@@ -234,5 +249,42 @@ private extension HTTPBodySequence {
             data: Data(bytes),
             suggestedBufferSize: bufferSize
         )
+    }
+}
+
+private actor BodyReader {
+    @available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, visionOS 2.0, *)
+    func read(_ body: HTTPBodySequence) async throws -> Data {
+        var data = Data()
+        for try await chunk in body {
+            data.append(chunk)
+        }
+        return data
+    }
+}
+
+/// Six bytes, two at a time, recording the isolation of each read.
+private final class IsolationRecorder: AsyncBufferedSequence, AsyncBufferedIteratorProtocol, @unchecked Sendable {
+    typealias Element = UInt8
+
+    private let state = Mutex((bytes: [UInt8]([1, 2, 3, 4, 5, 6])[...], isolations: [(any Actor)?]()))
+
+    var isolations: [(any Actor)?] { state.withLock { $0.isolations } }
+
+    func makeAsyncIterator() -> IsolationRecorder { self }
+
+    func next() async throws -> UInt8? {
+        try await nextBuffer(suggested: 1)?.first
+    }
+
+    func nextBuffer(suggested count: Int) async throws -> ArraySlice<UInt8>? {
+        let isolation = #isolation
+        return state.withLock {
+            $0.isolations.append(isolation)
+            guard !$0.bytes.isEmpty else { return nil }
+            let chunk = $0.bytes.prefix(Swift.min(count, 2))
+            $0.bytes.removeFirst(chunk.count)
+            return chunk
+        }
     }
 }

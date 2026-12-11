@@ -166,6 +166,12 @@ public extension HTTPBodySequence {
             self.bufferSize = storage.bufferSize
         }
 
+        /// Runs `next()` on `actor`, so a `for await` loop on an actor doesn't leave it for each element.
+        @available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, visionOS 2.0, *)
+        public mutating func next(isolation actor: isolated (any Actor)?) async throws -> Data? {
+            try await next()
+        }
+
         public mutating func next() async throws -> Data? {
             guard !isComplete else { return nil }
             guard let result = try await getNextBuffer(&iterator) else {
