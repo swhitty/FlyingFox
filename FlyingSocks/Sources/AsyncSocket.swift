@@ -361,6 +361,12 @@ public struct AsyncSocketReadSequence: AsyncBufferedSequence, AsyncBufferedItera
 
     public func makeAsyncIterator() -> AsyncSocketReadSequence { self }
 
+    /// Runs `next()` on `actor`, so a `for await` loop on an actor doesn't leave it for each element.
+    @available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, visionOS 2.0, *)
+    public mutating func next(isolation actor: isolated (any Actor)?) async throws -> UInt8? {
+        try await next()
+    }
+
     public mutating func next() async throws -> UInt8? {
         return try await socket.read()
     }
@@ -376,6 +382,12 @@ public struct AsyncSocketSequence: AsyncSequence, AsyncIteratorProtocol, Sendabl
     let socket: AsyncSocket
 
     public func makeAsyncIterator() -> AsyncSocketSequence { self }
+
+    /// Runs `next()` on `actor`, so a `for await` loop on an actor doesn't leave it for each element.
+    @available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, visionOS 2.0, *)
+    public mutating func next(isolation actor: isolated (any Actor)?) async throws -> AsyncSocket? {
+        try await next()
+    }
 
     public mutating func next() async throws -> AsyncSocket? {
         do {
@@ -402,6 +414,12 @@ public struct AsyncSocketMessageSequence: AsyncSequence, AsyncIteratorProtocol, 
     init(socket: AsyncSocket, maxMessageLength: Int = Self.DefaultMaxMessageLength) {
         self.socket = socket
         self.maxMessageLength = maxMessageLength
+    }
+
+    /// Runs `next()` on `actor`, so a `for await` loop on an actor doesn't leave it for each element.
+    @available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, visionOS 2.0, *)
+    public mutating func next(isolation actor: isolated (any Actor)?) async throws -> Element? {
+        try await next()
     }
 
     public mutating func next() async throws -> Element? {
