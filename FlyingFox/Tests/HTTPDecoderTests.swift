@@ -303,6 +303,58 @@ struct HTTPDecoderTests {
         )
     }
 
+    // RFC 3986 §5.2.4 — dot segments are removed, including percent-encoded ones.
+    @Test(arguments: [
+        ("/a/%2e%2e/b", "/b"),
+        ("/a/%2E%2E/b", "/b"),
+        ("/a/.%2e/b", "/b"),
+        ("/a/..%2Fb", "/b"),
+        ("/a/%2e%2e%2fb", "/b"),
+        ("/a/b%2f..%2f..%2fc", "/c"),
+        ("/a/%2e/b", "/a/b"),
+        ("/a/%2e%2e", "/"),
+        ("/%2e%2e/%2e%2e/etc/hosts", "/etc/hosts"),
+        ("/a/%2e%2e/%2e%2e/%2e%2e/b", "/b"),
+        ("/fish%20chips/.%2e/peas", "/peas"),
+        ("/a/%2e%2eb/c", "/a/..b/c"),
+        ("/a/b%2e%2e/c", "/a/b../c"),
+        ("/a/%2e%2e%2e/c", "/a/.../c"),
+        ("/fish%20chips/peas", "/fish chips/peas")
+    ])
+    func standardizedPath_RemovesEncodedDotSegments(path: String, expected: String) {
+        #expect(
+            HTTPDecoder.standardizePath(path) == expected
+        )
+        #expect(
+            HTTPDecoder.standardizePath(path, fallback: true) == expected
+        )
+    }
+
+    @Test
+    func removingDecodedDotSegments() {
+        #expect(HTTPDecoder.removingDecodedDotSegments("") == "")
+        #expect(HTTPDecoder.removingDecodedDotSegments("/") == "/")
+        #expect(HTTPDecoder.removingDecodedDotSegments("/..") == "/")
+        #expect(HTTPDecoder.removingDecodedDotSegments("/a/b/../../..") == "/")
+        #expect(HTTPDecoder.removingDecodedDotSegments("../../a") == "a")
+        #expect(HTTPDecoder.removingDecodedDotSegments("a/./b/../c") == "a/c")
+        #expect(HTTPDecoder.removingDecodedDotSegments("/a/../\u{301}b") == "/\u{301}b")
+    }
+
+    @Test
+    func request_RemovesEncodedDotSegments_FromPath() async throws {
+        let request = try await HTTPDecoder.make().decodeRequestFromString(
+            """
+            GET /server/path/%2e%2e/%2e%2e/etc/hosts?fish=chips HTTP/1.1\r
+            \r
+
+            """
+        )
+
+        #expect(request.path == "/etc/hosts")
+        #expect(request.query == [.init(name: "fish", value: "chips")])
+    }
+
     // RFC 9112 §7.1 — chunked-coded request bodies are decoded into the body data.
     @Test
     func body_IsParsed_WhenTransferEncoding_IsChunked() async throws {

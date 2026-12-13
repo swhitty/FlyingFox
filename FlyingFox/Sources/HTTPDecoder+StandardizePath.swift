@@ -39,6 +39,14 @@ extension HTTPDecoder {
     }
 
     static func standardizePath(_ path: String, fallback: Bool) -> String? {
+        guard let decoded = standardizeEncodedPath(path, fallback: fallback) else { return nil }
+        guard path.utf8.contains(UInt8(ascii: "%")) else { return decoded }
+        // "%2e" and "%2f" only become dot segments once the path is decoded,
+        // so RFC 3986 §5.2.4 has to be applied again to the decoded path.
+        return removingDecodedDotSegments(decoded)
+    }
+
+    private static func standardizeEncodedPath(_ path: String, fallback: Bool) -> String? {
         #if canImport(Darwin)
             if !fallback, #available(macOS 26.0, iOS 26.0, tvOS 26.0, watchOS 26.0, visionOS 26.0, *) {
                 if #unavailable(macOS 27.0, iOS 27.0, tvOS 27.0, watchOS 27.0, visionOS 27.0) {
@@ -50,6 +58,26 @@ extension HTTPDecoder {
         // swift-corelibs-foundation 6.4 no longer removes leading "/.." segments
         return URL(string: path.removingDotSegments)?.standardized.path
         #endif
+    }
+
+    static func removingDecodedDotSegments(_ path: String) -> String {
+        let slash = UInt8(ascii: "/")
+        let isAbsolute = path.utf8.first == slash
+        var output = [Substring]()
+        // split on bytes: "/" followed by a combining scalar is a single Character
+        for segment in path.utf8.split(separator: slash, omittingEmptySubsequences: false) {
+            if segment.elementsEqual(".".utf8) {
+                continue
+            } else if segment.elementsEqual("..".utf8) {
+                if output.count > (isAbsolute ? 1 : 0) {
+                    output.removeLast()
+                }
+            } else {
+                output.append(Substring(segment))
+            }
+        }
+        let result = output.joined(separator: "/")
+        return result.isEmpty && isAbsolute ? "/" : result
     }
 
     private static func standardizePathDarwinFallback(_ path: String) -> String? {
