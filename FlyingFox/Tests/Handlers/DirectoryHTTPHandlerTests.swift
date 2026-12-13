@@ -203,6 +203,26 @@ struct DirectoryHTTPHandlerTests {
     }
 
     @Test
+    func directoryHandler_Returns404WhenPathOnlySharesPrefixWithServerPath() async throws {
+        let handler = DirectoryHTTPHandler(bundle: .module, subPath: "Stubs", serverPath: "server/path")
+
+        // without a component boundary this would serve Stubs/subdir/vinegar.json
+        let response = try await handler.handleRequest(.make(path: "server/pathsubdir/vinegar.json"))
+        #expect(response.statusCode == .notFound)
+    }
+
+    @Test
+    func fileURL_resolvesFileName_startingWithCombiningScalar() {
+        let handler = DirectoryHTTPHandler(root: URL(fileURLWithPath: "/temp"),
+                                           serverPath: "sub")
+
+        // U+0301 joins the preceding "/" into a single Character
+        #expect(
+            handler.makeFileURL(for: "sub/\u{301}a.txt") == URL(fileURLWithPath: "/temp/\u{301}a.txt")
+        )
+    }
+
+    @Test
     func serverPath_doesNotRequier_leadingSlash() {
         let handler = DirectoryHTTPHandler(root: URL(fileURLWithPath: "/temp"),
                                            serverPath: "sub/folder")

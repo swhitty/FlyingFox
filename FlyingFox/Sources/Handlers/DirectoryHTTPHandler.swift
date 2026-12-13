@@ -106,7 +106,7 @@ public struct DirectoryHTTPHandler: HTTPHandler {
         // `hasPrefix` matches raw characters, so a request path that merely shares a
         // string prefix with `serverPath` (e.g. `/subfolder` against a `/sub` mount)
         // would otherwise resolve. Require the match to end on a path-component boundary.
-        guard compsA.isEmpty || subPath.isEmpty || subPath.hasPrefix("/") else { return nil }
+        guard compsA.isEmpty || subPath.isEmpty || subPath.utf8.first == UInt8(ascii: "/") else { return nil }
         return root?.appendingPathComponent(subPath)
     }
     
