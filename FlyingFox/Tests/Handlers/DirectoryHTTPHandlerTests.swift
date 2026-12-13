@@ -223,6 +223,57 @@ struct DirectoryHTTPHandlerTests {
     }
 
     @Test
+    func directoryHandler_Returns404WhenPathLeavesRoot() async throws {
+        let root = try #require(Bundle.module.url(forResource: "Stubs", withExtension: nil))
+        let handler = DirectoryHTTPHandler(root: root.appendingPathComponent("subdir"), serverPath: "server/path")
+
+        // Stubs/fish.json exists, but is outside of Stubs/subdir
+        let response = try await handler.handleRequest(.make(path: "server/path/../fish.json"))
+        #expect(response.statusCode == .notFound)
+
+        let inside = try await handler.handleRequest(.make(path: "server/path/vinegar.json"))
+        #expect(inside.statusCode == .ok)
+    }
+
+    @Test(arguments: [
+        "sub/../secret",
+        "sub/..",
+        "sub/../",
+        "sub/a/../../secret",
+        "sub/a/../b",
+        "sub/../\u{301}secret",
+        "sub/..\\secret",
+        "sub/a\\..\\..\\secret"
+    ])
+    func fileURL_isNil_whenPathContainsParentSegment(path: String) {
+        let handler = DirectoryHTTPHandler(root: URL(fileURLWithPath: "/temp"),
+                                           serverPath: "sub")
+
+        #expect(handler.makeFileURL(for: path) == nil)
+    }
+
+    @Test
+    func fileURL_isNil_whenPathContainsParentSegment_withoutServerPath() {
+        let handler = DirectoryHTTPHandler(root: URL(fileURLWithPath: "/temp"))
+
+        #expect(handler.makeFileURL(for: "/../secret") == nil)
+        #expect(handler.makeFileURL(for: "a/../../secret") == nil)
+    }
+
+    @Test
+    func fileURL_resolvesFileNames_containingDots() {
+        let handler = DirectoryHTTPHandler(root: URL(fileURLWithPath: "/temp"),
+                                           serverPath: "sub")
+
+        #expect(
+            handler.makeFileURL(for: "sub/..a/b..c/d...") == URL(fileURLWithPath: "/temp/..a/b..c/d...")
+        )
+        #expect(
+            handler.makeFileURL(for: "sub/./a") == URL(fileURLWithPath: "/temp/./a")
+        )
+    }
+
+    @Test
     func serverPath_doesNotRequier_leadingSlash() {
         let handler = DirectoryHTTPHandler(root: URL(fileURLWithPath: "/temp"),
                                            serverPath: "sub/folder")
