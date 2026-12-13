@@ -179,6 +179,30 @@ struct DirectoryHTTPHandlerTests {
     }
 
     @Test
+    func fileURL_requiresPathComponentBoundary_notStringPrefix() {
+        let handler = DirectoryHTTPHandler(root: URL(fileURLWithPath: "/temp"),
+                                           serverPath: "/sub/folder")
+
+        // A request path that merely shares a string prefix with `serverPath`, but is
+        // not actually within the `serverPath` mount, must not resolve to a file.
+        #expect(
+            handler.makeFileURL(for: "/sub/foldernew/fish/chips") == nil
+        )
+
+        let shortHandler = DirectoryHTTPHandler(root: URL(fileURLWithPath: "/temp"),
+                                                serverPath: "sub")
+
+        #expect(
+            shortHandler.makeFileURL(for: "subfolder/a") == nil
+        )
+
+        // Matching at a path-component boundary still resolves as before.
+        #expect(
+            shortHandler.makeFileURL(for: "sub/a") == URL(fileURLWithPath: "/temp/a")
+        )
+    }
+
+    @Test
     func serverPath_doesNotRequier_leadingSlash() {
         let handler = DirectoryHTTPHandler(root: URL(fileURLWithPath: "/temp"),
                                            serverPath: "sub/folder")
