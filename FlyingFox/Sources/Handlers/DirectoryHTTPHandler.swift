@@ -107,7 +107,17 @@ public struct DirectoryHTTPHandler: HTTPHandler {
         // string prefix with `serverPath` (e.g. `/subfolder` against a `/sub` mount)
         // would otherwise resolve. Require the match to end on a path-component boundary.
         guard compsA.isEmpty || subPath.isEmpty || subPath.utf8.first == UInt8(ascii: "/") else { return nil }
+        guard !Self.containsParentSegment(subPath) else { return nil }
         return root?.appendingPathComponent(subPath)
+    }
+
+    // A ".." segment would resolve to a file outside of root.
+    static func containsParentSegment(_ path: String) -> Bool {
+        // split on bytes: "/" followed by a combining scalar is a single Character.
+        // "\\" is also a path separator on Windows.
+        path.utf8
+            .split { $0 == UInt8(ascii: "/") || $0 == UInt8(ascii: "\\") }
+            .contains { $0.elementsEqual("..".utf8) }
     }
     
 }
