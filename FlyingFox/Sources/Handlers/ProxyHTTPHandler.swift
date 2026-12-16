@@ -52,7 +52,7 @@ public struct ProxyHTTPHandler: HTTPHandler, Sendable {
         guard let httpResponse = response as? HTTPURLResponse else {
             throw URLError(.badServerResponse)
         }
-        return makeResponse(for: httpResponse, data: data)
+        return makeResponse(for: httpResponse, data: data, method: request.method)
     }
 
     func makeURLRequest(for request: HTTPRequest) async throws -> URLRequest {
@@ -87,7 +87,7 @@ public struct ProxyHTTPHandler: HTTPHandler, Sendable {
         return comps.url!
     }
 
-    func makeResponse(for response: HTTPURLResponse, data: Data) -> HTTPResponse {
+    func makeResponse(for response: HTTPURLResponse, data: Data, method: HTTPMethod) -> HTTPResponse {
         var headers = HTTPHeaders()
         for (name, value) in response.allHeaderFields {
             if let name = name as? String,
@@ -95,7 +95,16 @@ public struct ProxyHTTPHandler: HTTPHandler, Sendable {
                 headers.addValue(value, for: HTTPHeader(name))
             }
         }
+        // RFC 9110 §7.6.1 — Connection applies to the upstream connection only.
+        headers[.connection] = nil
+        // URLSession has already removed the chunked and content codings, so the upstream
+        // framing does not describe `data`.
         headers[.contentEncoding] = nil
+        headers[.transferEncoding] = nil
+        // RFC 9110 §8.6 — in a HEAD or 304 response, the length is that of the GET response.
+        if method != .HEAD, response.statusCode != 304 {
+            headers[.contentLength] = nil
+        }
         return HTTPResponse(statusCode: HTTPStatusCode(response.statusCode, phrase: ""),
                             headers: headers,
                             body: data)

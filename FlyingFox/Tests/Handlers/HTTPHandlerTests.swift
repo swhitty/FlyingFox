@@ -362,6 +362,33 @@ struct HTTPHandlerTests {
         )
     }
 
+    @Test
+    func proxyHandler_DoesNotForwardConnectionAndFramingHeaders() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [FakeFramedURLProtocol.self]
+        let handler = ProxyHTTPHandler(base: "http://example.com", session: URLSession(configuration: config))
+
+        let response = try await handler.handleRequest(.make(path: "/200"))
+        #expect(response.headers[.eTag] == "chips")
+        #expect(response.headers[.connection] == nil)
+        #expect(response.headers[.contentEncoding] == nil)
+        #expect(response.headers[.contentLength] == nil)
+        #expect(response.headers[.transferEncoding] == nil)
+        try await #expect(response.bodyString == "fish")
+    }
+
+    @Test(arguments: [(HTTPMethod.HEAD, 200), (.GET, 304)])
+    func proxyHandler_ForwardsContentLength_WhenResponseHasNoBody(method: HTTPMethod, statusCode: Int) async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [FakeFramedURLProtocol.self]
+        let handler = ProxyHTTPHandler(base: "http://example.com", session: URLSession(configuration: config))
+
+        let response = try await handler.handleRequest(.make(method: method, path: "/\(statusCode)"))
+        #expect(response.statusCode.code == statusCode)
+        #expect(response.headers[.contentLength] == "99")
+        try await #expect(response.bodyData.isEmpty)
+    }
+
     //MARK: - RoutedHTTPHandler
     
     @Test
@@ -413,6 +440,34 @@ private final class FakeHTTPURLProtocol: URLProtocol {
         )!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data("fish".utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}
+
+/// Responds with the status code in the path. A response with a body has the headers of one that
+/// was chunked, compressed and 99 bytes long on the wire.
+private final class FakeFramedURLProtocol: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        let statusCode = Int(request.url!.lastPathComponent)!
+        let hasBody = request.httpMethod != "HEAD" && statusCode != 304
+        var headers = ["Connection": "keep-alive", "Content-Length": "99", "ETag": "chips"]
+        if hasBody {
+            headers["Content-Encoding"] = "gzip"
+            headers["Transfer-Encoding"] = "chunked"
+        }
+        let response = HTTPURLResponse(
+            url: request.url!,
+            statusCode: statusCode,
+            httpVersion: "HTTP/1.1",
+            headerFields: headers
+        )!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        if hasBody {
+            client?.urlProtocol(self, didLoad: Data("fish".utf8))
+        }
         client?.urlProtocolDidFinishLoading(self)
     }
     override func stopLoading() {}
