@@ -378,6 +378,27 @@ actor HTTPServerTests {
     }
 
     @Test
+    func proxyHandler_ReturnsWholeBody_WhenUpstreamResponseIsCompressed() async throws {
+        // "fish & chips " repeated 20 times, compressed with gzip to 36 bytes
+        let gzip = Data(base64Encoded: "H4sIAAAAAAAA/0vLLM5QUFNIzsgsKFZIG5kcACUw/icEAQAA")!
+        let upstream = HTTPServer.make { _ in
+            HTTPResponse(statusCode: .ok, headers: [.contentEncoding: "gzip"], body: gzip)
+        }
+        let proxy = try await HTTPServer.make(
+            handler: .proxy(via: "http://127.0.0.1:\(startServerWithPort(upstream))")
+        )
+        let port = try await startServerWithPort(proxy)
+
+        let request = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/menu")!)
+        let (body, response) = try await URLSession.shared.data(for: request)
+        #expect((response as? HTTPURLResponse)?.statusCode == 200)
+        #expect(String(decoding: body, as: UTF8.self) == String(repeating: "fish & chips ", count: 20))
+
+        // the actor stops only the last server started
+        await upstream.stop(timeout: 0)
+    }
+
+    @Test
     func tunnelHandlerReturns_ServerClosesConnection() async throws {
         let server = HTTPServer.make { _ in
             HTTPResponse(tunnel: ByeTunnelHandler())
