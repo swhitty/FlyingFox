@@ -33,11 +33,14 @@ package extension Task where Failure == any Error {
 
     /// Starts `operation` on the current thread, running it until it first suspends. Where
     /// `Task.immediate` is unavailable it's enqueued instead, like `Task.init`.
+    ///
+    /// `allowsImmediate` is only for tests, which pass `false` to run that fallback.
     @discardableResult
     static func immediateIfAvailable(
+        allowsImmediate: Bool = true,
         @_inheritActorContext _ operation: sending @escaping @isolated(any) () async throws -> Success
     ) -> Task<Success, any Error> {
-        if #available(macOS 26.0, iOS 26.0, tvOS 26.0, watchOS 26.0, visionOS 26.0, *) {
+        if allowsImmediate, #available(macOS 26.0, iOS 26.0, tvOS 26.0, watchOS 26.0, visionOS 26.0, *) {
             return Task.immediate(operation: operation)
         } else {
             return Task(operation: operation)
