@@ -221,6 +221,25 @@ struct TaskTimeoutTests {
         #expect(value == "Fish")
     }
 
+    @Test @MainActor
+    func mainActor_ReturnsValue_WhenBodyDoesNotSuspend() async throws {
+        let val = try await withDeadline(in: 1) {
+            MainActor.assertIsolated()
+            return "Fish"
+        }
+        #expect(val == "Fish")
+    }
+
+    @Test
+    func bodyIsCancelled_WhenCallerIsAlreadyCancelled() async throws {
+        let task = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            // the body doesn't suspend, so it must be cancelled before it starts
+            return try await withDeadline(in: 1) { Task.isCancelled }
+        }
+        #expect(try await task.value)
+    }
+
     @Test
     func deadline_ThrowsBodyError() async {
         await #expect(throws: SocketError.disconnected) {
