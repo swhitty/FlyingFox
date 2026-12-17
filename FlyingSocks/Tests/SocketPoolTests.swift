@@ -38,7 +38,6 @@ import Synchronization
 
 struct SocketPoolTests {
 
-    typealias Continuation = IdentifiableContinuation<Void, any Swift.Error>
     typealias Waiting = SocketPool<MockEventQueue>.Waiting
 
 #if canImport(Darwin)
@@ -67,10 +66,10 @@ struct SocketPoolTests {
     func queuePrepare() async throws {
         let pool = SocketPool.make()
 
-        #expect(await pool.state == nil)
+        #expect(pool.state == nil)
 
         try await pool.prepare()
-        #expect(await pool.state == .ready)
+        #expect(pool.state == .ready)
     }
 
     @Test
@@ -147,7 +146,7 @@ struct SocketPoolTests {
         }
         defer { suspension.cancel() }
 
-        await pool.queue.sendResult(returning: [
+        pool.queue.sendResult(returning: [
             .init(file: socket.file, events: .read, errors: [])
         ])
 
@@ -169,7 +168,7 @@ struct SocketPoolTests {
         }
         defer { suspension.cancel() }
 
-        await pool.queue.sendResult(returning: [
+        pool.queue.sendResult(returning: [
             .init(file: socket.file, events: .read, errors: [.endOfFile])
         ])
 
@@ -323,80 +322,84 @@ struct SocketPoolTests {
 #endif
 
     @Test
-    func waiting_IsEmpty() async {
-        let cn = await Continuation.make()
+    func waiting_IsEmpty() async throws {
+        let cn = SuspendedTask()
+        defer { cn.cancel() }
+        let (continuation, id) = try await cn.suspension()
 
         var waiting = Waiting()
         #expect(waiting.isEmpty)
 
-        _ = waiting.appendContinuation(cn, for: .validMock, events: .read)
+        waiting.appendContinuation(continuation, id: id, for: .validMock, events: .read)
         #expect(waiting.isEmpty == false)
+        #expect(waiting.isWaiting(for: .validMock))
 
-        _ = waiting.resumeContinuation(id: cn.id, with: .success(()), for: .validMock)
+        _ = waiting.removeContinuation(id: id, for: .validMock)
         #expect(waiting.isEmpty)
+        #expect(!waiting.isWaiting(for: .validMock))
     }
 
     @Test
-    func waitingEvents() async {
+    func waitingEvents() async throws {
         var waiting = Waiting()
-        let cnRead = await Continuation.make()
-        let cnRead1 = await Continuation.make()
-        let cnWrite = await Continuation.make()
+        let tasks = [SuspendedTask(), SuspendedTask(), SuspendedTask()]
+        defer { tasks.forEach { $0.cancel() } }
+        let cnRead = try await tasks[0].suspension()
+        let cnRead1 = try await tasks[1].suspension()
+        let cnWrite = try await tasks[2].suspension()
 
         #expect(
-            waiting.appendContinuation(cnRead, for: .validMock, events: .read) == [.read]
+            waiting.appendContinuation(cnRead.continuation, id: cnRead.id, for: .validMock, events: .read).events == [.read]
         )
         #expect(
-            waiting.appendContinuation(cnRead1, for: .validMock, events: .read) == [.read]
+            waiting.appendContinuation(cnRead1.continuation, id: cnRead1.id, for: .validMock, events: .read).events == [.read]
         )
         #expect(
-            waiting.appendContinuation(cnWrite, for: .validMock, events: .write) == [.read, .write]
+            waiting.appendContinuation(cnWrite.continuation, id: cnWrite.id, for: .validMock, events: .write).events == [.read, .write]
         )
         #expect(
-            waiting.resumeContinuation(id: .init(), with: .success(()), for: .validMock) == []
+            waiting.removeContinuation(id: .init(), for: .validMock) == nil
         )
         #expect(
-            waiting.resumeContinuation(id: cnWrite.id, with: .success(()), for: .validMock) == [.write]
+            waiting.removeContinuation(id: cnWrite.id, for: .validMock)?.released == [.write]
         )
         #expect(
-            waiting.resumeContinuation(id: cnRead.id, with: .success(()), for: .validMock) == []
+            waiting.removeContinuation(id: cnRead.id, for: .validMock)?.released == []
         )
         #expect(
-            waiting.resumeContinuation(id: cnRead1.id, with: .success(()), for: .validMock) == [.read]
+            waiting.removeContinuation(id: cnRead1.id, for: .validMock)?.released == [.read]
         )
     }
 
     @Test
-    func waitingContinuations() async {
+    func waitingContinuations() async throws {
         var waiting = Waiting()
-        let cnRead = await Continuation.make()
-        let cnRead1 = await Continuation.make()
-        let cnWrite = await Continuation.make()
-        defer {
-            cnRead.resume()
-            cnRead1.resume()
-            cnWrite.resume()
-        }
+        let tasks = [SuspendedTask(), SuspendedTask(), SuspendedTask()]
+        defer { tasks.forEach { $0.cancel() } }
+        let cnRead = try await tasks[0].suspension()
+        let cnRead1 = try await tasks[1].suspension()
+        let cnWrite = try await tasks[2].suspension()
 
-        _ = waiting.appendContinuation(cnRead, for: .validMock, events: .read)
-        _ = waiting.appendContinuation(cnRead1, for: .validMock, events: .read)
-        _ = waiting.appendContinuation(cnWrite, for: .validMock, events: .write)
+        waiting.appendContinuation(cnRead.continuation, id: cnRead.id, for: .validMock, events: .read)
+        waiting.appendContinuation(cnRead1.continuation, id: cnRead1.id, for: .validMock, events: .read)
+        waiting.appendContinuation(cnWrite.continuation, id: cnWrite.id, for: .validMock, events: .write)
+
+        var resumed = [Waiting.Continuation]()
+        #expect(
+            waiting.removeContinuations(for: .invalid, events: .read, into: &resumed) == ([], [])
+        )
+        #expect(resumed.count == 0)
 
         #expect(
-            Set(waiting.continuationIDs(for: .validMock, events: .read)) == [cnRead1.id, cnRead.id]
+            waiting.removeContinuations(for: .validMock, events: .read, into: &resumed) == ([.write], [.read])
         )
+        #expect(resumed.count == 2)
+
         #expect(
-            Set(waiting.continuationIDs(for: .validMock, events: .write)) == [cnWrite.id]
+            waiting.removeContinuations(for: .validMock, events: [], into: &resumed) == ([], [.write])
         )
-        #expect(
-            Set(waiting.continuationIDs(for: .validMock, events: [.read, .write])) == [cnRead1.id, cnRead.id, cnWrite.id]
-        )
-        #expect(
-            Set(waiting.continuationIDs(for: .validMock, events: [])) == []
-        )
-        #expect(
-            Set(waiting.continuationIDs(for: .invalid, events: .connection)) == []
-        )
+        #expect(resumed.count == 3)
+        #expect(waiting.isEmpty)
     }
 }
 
@@ -560,21 +563,38 @@ final class MockEventQueue: EventQueue, Sendable {
 }
 
 
-extension IdentifiableContinuation where T: Sendable {
-    static func make() async -> IdentifiableContinuation<T, any Error> {
-        await Host().makeThrowingContinuation()
-    }
+/// A task suspended on an unsafe continuation until it is cancelled.
+private final class SuspendedTask: Sendable {
+    typealias Waiting = SocketWaiting
+    private let stream: AsyncStream<(Waiting.Continuation, Waiting.ID)>
+    private let task: Task<Void, Never>
 
-    private actor Host {
-        func makeThrowingContinuation() async -> IdentifiableContinuation<T, any Error> {
-            await withCheckedContinuation { outer in
-                Task {
-                    try? await withIdentifiableThrowingContinuation(isolation: self) {
-                        outer.resume(returning: $0)
-                    } onCancel: { _ in }
+    init() {
+        let (stream, input) = AsyncStream<(Waiting.Continuation, Waiting.ID)>.makeStream()
+        self.stream = stream
+        self.task = Task {
+            let id = Waiting.ID()
+            let holder = Mutex<Waiting.Continuation?>(nil)
+            try? await withTaskCancellationHandler {
+                try await withUnsafeThrowingContinuation { continuation in
+                    holder.withLock { $0 = continuation }
+                    input.yield((continuation, id))
                 }
+            } onCancel: {
+                holder.withLock { $0 }?.resume(throwing: CancellationError())
             }
         }
+    }
+
+    func suspension() async throws -> (continuation: Waiting.Continuation, id: Waiting.ID) {
+        for await value in stream {
+            return value
+        }
+        throw CancellationError()
+    }
+
+    func cancel() {
+        task.cancel()
     }
 }
 
