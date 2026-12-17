@@ -216,6 +216,79 @@ public struct kQueue: EventQueue {
     }
 }
 
+extension kQueue: OneShotEventQueue {
+
+    package func armEvents(_ events: SocketEventMask, for socket: Socket.FileDescriptor, isRegistered: Bool) throws {
+        if events.contains(.read) {
+            try armFilter(EVFILT_READ, for: socket)
+        }
+        if events.contains(.write) {
+            try armFilter(EVFILT_WRITE, for: socket)
+        }
+    }
+
+    private func armFilter(_ filter: Int32, for socket: Socket.FileDescriptor) throws {
+        // EV_DISPATCH disables the filter once its event is delivered, until it is enabled again
+        var event = Darwin.kevent(
+            ident: UInt(socket.rawValue),
+            filter: Int16(filter),
+            flags: UInt16(EV_ADD | EV_ENABLE | EV_DISPATCH),
+            fflags: 0,
+            data: 0,
+            udata: nil
+        )
+        guard kevent(file.rawValue, &event, 1, nil, 0, nil) != -1 else {
+            throw SocketError.makeFailed("kqueue add kevent")
+        }
+    }
+
+    package func disarmEvents(for socket: Socket.FileDescriptor) {
+        for filter in [EVFILT_READ, EVFILT_WRITE] {
+            var event = Darwin.kevent(
+                ident: UInt(socket.rawValue),
+                filter: Int16(filter),
+                flags: UInt16(EV_DELETE),
+                fflags: 0,
+                data: 0,
+                udata: nil
+            )
+            _ = kevent(file.rawValue, &event, 1, nil, 0, nil)
+        }
+    }
+
+    package func waitForEvents(_ body: (Socket.FileDescriptor, SocketEventMask, _ isError: Bool) -> Void) throws {
+        guard file != .invalid, !isStopped else {
+            throw SocketError.disconnected
+        }
+        let events = UnsafeMutablePointer<kevent>.allocate(capacity: eventsLimit)
+        defer { events.deallocate() }
+        while true {
+            let status = kevent(file.rawValue, nil, 0, events, Int32(eventsLimit), nil)
+            guard status > 0 else {
+                // EINTR (signal) is not a failure. See kevent(2).
+                if status == -1 && errno == EINTR { continue }
+                throw SocketError.makeFailed("kqueue kevent")
+            }
+            let received = UnsafeMutableBufferPointer(start: events, count: Int(status))
+            if received.contains(where: \.isWakeEvent) {
+                throw SocketError.disconnected
+            }
+            for event in received {
+                let mask: SocketEventMask
+                switch Int32(event.filter) {
+                case EVFILT_READ: mask = .read
+                case EVFILT_WRITE: mask = .write
+                default: continue
+                }
+                // ignore read errors until there is no data available
+                let hasData = mask == .read && event.data > 0
+                let isError = !hasData && (event.flags & UInt16(EV_EOF | EV_ERROR)) != 0
+                body(Socket.FileDescriptor(rawValue: Int32(event.ident)), mask, isError)
+            }
+        }
+    }
+}
+
 extension kevent {
     var isWakeEvent: Bool {
         filter == Int16(EVFILT_USER) && ident == kQueue.wakeIdent

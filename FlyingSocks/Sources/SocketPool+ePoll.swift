@@ -239,6 +239,68 @@ public struct ePoll: EventQueue {
     }
 }
 
+extension ePoll: OneShotEventQueue {
+
+    package func armEvents(_ events: SocketEventMask, for socket: Socket.FileDescriptor, isRegistered: Bool) throws {
+        var event = CSystemLinux.epoll_event()
+        // EPOLLONESHOT disarms the descriptor once an event is reported, until it is modified again
+        var options: EPOLLEvents = triggerMode == .edge ? [.oneShot, .edgeTriggered] : [.oneShot]
+        if events.contains(.read) { options.insert(.read) }
+        if events.contains(.write) { options.insert(.write) }
+        event.events = options.rawValue
+        event.data.fd = socket.rawValue
+
+        guard epoll_ctl(file.rawValue, isRegistered ? EPOLL_CTL_MOD : EPOLL_CTL_ADD, socket.rawValue, &event) == -1 else {
+            return
+        }
+        // The hint is wrong once a descriptor closed while registered is reused: modifying
+        // it then fails with ENOENT, and adding one that is still registered with EEXIST.
+        var retry: Int32?
+        if isRegistered, errno == ENOENT {
+            retry = EPOLL_CTL_ADD
+        } else if !isRegistered, errno == EEXIST {
+            retry = EPOLL_CTL_MOD
+        }
+        guard let retry, epoll_ctl(file.rawValue, retry, socket.rawValue, &event) != -1 else {
+            throw SocketError.makeFailed(isRegistered ? "epoll_ctl EPOLL_CTL_MOD" : "epoll_ctl EPOLL_CTL_ADD")
+        }
+    }
+
+    package func disarmEvents(for socket: Socket.FileDescriptor) {
+        var event = CSystemLinux.epoll_event()
+        _ = epoll_ctl(file.rawValue, EPOLL_CTL_DEL, socket.rawValue, &event)
+    }
+
+    package func waitForEvents(_ body: (Socket.FileDescriptor, SocketEventMask, _ isError: Bool) -> Void) throws {
+        guard canary != .invalid, !isStopped else {
+            throw SocketError.disconnected
+        }
+        let events = UnsafeMutablePointer<epoll_event>.allocate(capacity: eventsLimit)
+        defer { events.deallocate() }
+        while true {
+            let status = CSystemLinux.epoll_wait(file.rawValue, events, Int32(eventsLimit), -1)
+            guard status > 0 else {
+                // EINTR (signal) is not a failure
+                if status == -1 && errno == EINTR { continue }
+                throw SocketError.makeFailed("epoll wait")
+            }
+            let received = UnsafeMutableBufferPointer(start: events, count: Int(status))
+            if received.contains(where: { $0.data.fd == canary.rawValue }) {
+                throw SocketError.disconnected
+            }
+            for event in received {
+                let pollEvents = EPOLLEvents(rawValue: event.events)
+                var mask = SocketEventMask()
+                if pollEvents.contains(.read) { mask.insert(.read) }
+                if pollEvents.contains(.write) { mask.insert(.write) }
+                let isEndOfFile = !pollEvents.contains(.read) && !pollEvents.isDisjoint(with: [.hup, .rdhup])
+                let isError = isEndOfFile || !pollEvents.isDisjoint(with: [.err, .pri])
+                body(Socket.FileDescriptor(rawValue: event.data.fd), mask, isError)
+            }
+        }
+    }
+}
+
 extension EventNotification {
 
     static func make(from event: epoll_event) -> Self {
@@ -283,6 +345,7 @@ private struct EPOLLEvents: OptionSet, Hashable {
     static let err = EPOLLEvents(rawValue: UInt32(EPOLLERR))
     static let pri = EPOLLEvents(rawValue: UInt32(EPOLLPRI))
     static let edgeTriggered = EPOLLEvents(rawValue: UInt32(EPOLLET))
+    static let oneShot = EPOLLEvents(rawValue: UInt32(EPOLLONESHOT))
 #else
     static let read = EPOLLEvents(rawValue: EPOLLIN.rawValue)
     static let write = EPOLLEvents(rawValue: EPOLLOUT.rawValue)
@@ -291,6 +354,7 @@ private struct EPOLLEvents: OptionSet, Hashable {
     static let err = EPOLLEvents(rawValue: EPOLLERR.rawValue)
     static let pri = EPOLLEvents(rawValue: EPOLLPRI.rawValue)
     static let edgeTriggered = EPOLLEvents(rawValue: EPOLLET.rawValue)
+    static let oneShot = EPOLLEvents(rawValue: EPOLLONESHOT.rawValue)
 #endif
 
 }
