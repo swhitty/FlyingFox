@@ -34,16 +34,17 @@ import FoundationEssentials
 #else
 import Foundation
 #endif
+#if !canImport(Darwin)
+import Synchronization
+#endif
 
 // `withDeadline` from SE-0526, which comes to the Concurrency module in Swift 6.5:
 // https://github.com/swiftlang/swift-evolution/blob/main/proposals/0526-deadline.md
 //
-// FlyingSocks and FlyingFox call this one function. Built with Swift 6.5 or later, on
-// platforms whose concurrency runtime ships with the toolchain (not Darwin), it forwards to
-// the standard library's. Everywhere else it uses the backport below. Darwin can forward too,
-// with an `#available` check here, once the OS versions that ship the Swift 6.5 runtime are
-// known; they're unassigned in the compiler's availability macros
-// (`SwiftStdlib 6.5:anyAppleOS 9999`).
+// FlyingSocks and FlyingFox call this one function, on every platform and compiler. It isn't
+// forwarded to the standard library's, which starts a timer and waits for it to finish even
+// when the body never suspends. HTTP handlers often don't suspend, and this is several times
+// faster for them.
 //
 // Its `TimeInterval` parameter never matches the standard library's `Duration` and `Clock`
 // forms, so calls can't be ambiguous, whichever compiler builds them.
@@ -52,11 +53,12 @@ import Foundation
 // returns or throws whatever the body does in response. There is no timeout error: a body
 // that stops when cancelled typically throws `CancellationError`.
 //
-// The backport differs from the proposal so it builds with the package's
-// deployment targets:
+// It differs from the proposal:
 // - The body runs in a child task inheriting the caller's isolation, which is what gets
-//   cancelled. The proposal runs it inline using `nonisolated(nonsending)` (Swift 6.2) and
-//   runtime support that cancels only the body.
+//   cancelled. The proposal runs it inline with runtime support that cancels only the body.
+// - The body starts immediately, on the caller's thread, where `Task.immediate` is available.
+//   If it returns without suspending no deadline task is created. Until it first suspends,
+//   the timeout doesn't start, and a cancellation of the caller can't reach it.
 // - `isolation: isolated (any Actor)? = #isolation` stands in for `nonisolated(nonsending)`.
 // - Untyped `throws`, and a Copyable `Return`, because a Task's result must be Copyable and
 //   its failure `any Error`.
@@ -64,25 +66,19 @@ import Foundation
 /// Runs `body`, cancelling it if it hasn't completed within `timeout` seconds.
 ///
 /// Waits for `body` to return after cancelling it, so this can run past the deadline
-/// if `body` doesn't respond to cancellation promptly.
+/// if `body` doesn't respond to cancellation promptly. The timeout starts when `body`
+/// first suspends, so it never applies to a body that doesn't.
 package func withDeadline<Return>(
     in timeout: TimeInterval,
     isolation: isolated (any Actor)? = #isolation,
     body: () async throws -> sending Return
 ) async throws -> sending Return {
     let nanoseconds = UInt64(Swift.max(0, timeout) * 1_000_000_000)
-#if compiler(>=6.5) && !canImport(Darwin)
-    let result = try await _Concurrency.withDeadline(in: .nanoseconds(Int64(clamping: nanoseconds))) {
-        try await Disconnected(body())
-    }
-    return result.consume()
-#else
     return try await withDeadline(
         isolation: isolation,
         sleep: { try await Task.sleep(nanoseconds: nanoseconds) },
         body: body
     ).value
-#endif
 }
 
 // Returns the result boxed: Swift 6.0 doesn't treat a `sending` result forwarded through
@@ -93,10 +89,19 @@ private func withDeadline<Return>(
     body: () async throws -> sending Return
 ) async throws -> UncheckedSendable<Return> {
     try await withoutActuallyEscaping(body) { escapingBody in
-        let bodyTask = Task {
+        let isCallerCancelled = Task.isCancelled
+        let completion = Completion()
+        let bodyTask = Task.immediateIfAvailable {
             // capturing `isolation` runs the body on the caller's actor
             defer { _ = isolation }
+            defer { completion.isComplete.withLock { $0 = true } }
+            if isCallerCancelled {
+                withUnsafeCurrentTask { $0?.cancel() }
+            }
             return try await UncheckedSendable(escapingBody())
+        }
+        if completion.isComplete.withLock({ $0 }) {
+            return try await bodyTask.value
         }
         let deadlineTask = Task {
             try await sleep()
@@ -107,8 +112,7 @@ private func withDeadline<Return>(
         } onCancel: {
             bodyTask.cancel()
         }
-        // like the standard library, cancel the deadline task without waiting for it:
-        // its sleep ends as soon as it's cancelled
+        // cancelled without waiting for it: its sleep ends as soon as it's cancelled
         deadlineTask.cancel()
         return try result.get()
     }
@@ -123,4 +127,11 @@ private struct UncheckedSendable<Value>: @unchecked Sendable {
     init(_ value: consuming sending Value) {
         self.value = value
     }
+}
+
+// Whether the body has returned: a Task can't be asked without awaiting it.
+// Needs the lock, though a plain `var` compiles: with no isolation, a body that suspended can
+// return on another thread while the caller is checking.
+private final class Completion: Sendable {
+    let isComplete = Mutex(false)
 }

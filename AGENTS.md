@@ -93,7 +93,7 @@ What this means in practice:
 
 `FlyingSocks/Sources/Disconnected.swift` mirrors the `Disconnected` type from [SE-0538](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0538-disconnected.md), which arrives in the Synchronization module with Swift 6.5. Replace it with the standard library type once the minimum supported Swift version includes it.
 
-- Use it to store a non-`Sendable` value, for example in an actor, so it can later be taken out and sent across an isolation boundary. `withDeadline` uses it to return the body's result from the standard library's `withDeadline` on Swift 6.5.
+- Use it to store a non-`Sendable` value, for example in an actor, so it can later be taken out and sent across an isolation boundary.
 - Values only go in and out through `sending`, so the compiler checks the value really is disconnected. Prefer it to unchecked `@unchecked Sendable` boxes.
 - It's `~Copyable`, so it can't be a `Task`'s result type. `withDeadline` uses a private `UncheckedSendable` box for that one case.
 
@@ -101,7 +101,7 @@ What this means in practice:
 
 `FlyingSocks/Sources/withDeadline.swift` has `withDeadline(in: TimeInterval)`, the package's one entry point for [SE-0526](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0526-deadline.md)'s `withDeadline`. Use it for any time limit.
 
-- **With Swift 6.5 off Darwin, it forwards to the standard library's.** Everywhere else it uses a private backport. Darwin can forward once the OS versions with the 6.5 runtime are known, with an `#available` check inside the function.
+- **Don't forward it to the standard library's on Swift 6.5.** That one starts a timer, and waits for it to finish, even when the body never suspends, as many HTTP handlers don't. Benchmark both before switching.
 - **Don't add `Clock` or `Duration` forms.** They'd be ambiguous with the standard library's on Swift 6.5. The `TimeInterval` parameter never matches them.
 
 - **No timeout error.** When the deadline expires, the body is cancelled, and `withDeadline` returns or throws whatever the body does, usually `CancellationError`.
@@ -116,7 +116,8 @@ What this means in practice:
   ```
 
   `AsyncSocket.connected(to:timeout:)` and `HTTPServer.waitUntilListening(timeout:)` do this.
-- **The backport differs from the proposal so it builds with the package's deployment targets:**
+- **Don't rely on the deadline to stop a body that never suspends.** The body starts immediately on the caller's thread. The timeout only starts, and the caller's cancellation only arrives, once it first suspends.
+- **It differs from the proposal so it builds with the package's deployment targets:**
   - the body runs in a child task that inherits the caller's isolation (`isolation: isolated (any Actor)? = #isolation` stands in for `nonisolated(nonsending)`)
   - untyped `throws`, and a Copyable `Return`
 
