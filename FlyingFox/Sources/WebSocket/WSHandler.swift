@@ -227,6 +227,11 @@ public struct MessageFrameWSHandler: WSHandler {
     }
 
     static func makeFrames(opcode: WSFrame.Opcode, payload: Data, size: Int) -> [WSFrame] {
+        // RFC 6455 §5.4: an unfragmented message is a single frame with FIN set,
+        // and §5.2 allows its payload to be empty.
+        guard !payload.isEmpty else {
+            return [WSFrame(fin: true, opcode: opcode, mask: nil, payload: payload)]
+        }
         var frames = payload.chunked(size: size).enumerated().map { idx, chunk in
             WSFrame(fin: false, opcode: idx == 0 ? opcode : .continuation, mask: nil, payload: chunk)
         }
