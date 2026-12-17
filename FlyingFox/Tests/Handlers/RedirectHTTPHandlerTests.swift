@@ -84,6 +84,23 @@ struct RedirectHTTPHandlerTests {
     }
 
     @Test
+    func base_requiresPathComponentBoundary_notStringPrefix() async throws {
+        let handler: any HTTPHandler = .redirect(via: "http://fish.com", serverPath: "chips/shrimp")
+
+        // a path that only shares a string prefix with serverPath is not under it
+        await #expect(throws: URLError.self) {
+            try await handler.handleRequest(.make(path: "/chips/shrimpy/1"))
+        }
+        await #expect(throws: URLError.self) {
+            try await handler.handleRequest(.make(path: "/chips/shrimp-tempura"))
+        }
+
+        // the serverPath itself still redirects to the base
+        let response = try await handler.handleRequest(.make(path: "/chips/shrimp"))
+        #expect(response.headers[.location] == "http://fish.com/")
+    }
+
+    @Test
     func base_statuscode() async throws {
         let handler = RedirectHTTPHandler(base: "http://fish.com", statusCode: .temporaryRedirect, serverPath: "/chips/shrimp")
 

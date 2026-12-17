@@ -98,8 +98,16 @@ public struct RedirectHTTPHandler: HTTPHandler {
             throw URLError(.badURL)
         }
 
+        // `hasPrefix` matches raw characters, so a request path that merely shares a
+        // string prefix with `serverPath` (e.g. `/fishes` against `/fish`) would otherwise
+        // be redirected. Require the match to end on a path-component boundary.
+        let subPath = String(compsB.dropFirst(compsA.count))
+        guard subPath.isEmpty || subPath.utf8.first == UInt8(ascii: "/") else {
+            throw URLError(.badURL)
+        }
+
         var request = request
-        request.path = String(compsB.dropFirst(compsA.count))
+        request.path = subPath
         return try base.appendingRequest(request)
     }
 
