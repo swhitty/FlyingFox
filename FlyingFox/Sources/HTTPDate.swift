@@ -16,17 +16,31 @@ enum HTTPDate {
 
     static func string(from date: Date) -> String {
 #if compiler(>=6.3)
-        // Foundation's own IMF-fixdate style: a Sendable value with no shared state, where
-        // DateFormatter takes a lock that every concurrent response shares. Swift 6.2's
-        // Foundation on Linux doesn't have it yet.
+        // Swift 6.2's Foundation on Linux doesn't have HTTPFormatStyle yet.
         if #available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *) {
-            return date.formatted(.http)
+            // Date.HTTPFormatStyle and DateFormatter both take a lock that every concurrent
+            // response shares, so format the components from our own calendar instead.
+            return DateComponents.HTTPFormatStyle().format(
+                calendar.dateComponents(components, from: date)
+            )
         }
 #endif
         return formatterString(from: date)
     }
 
-    /// The string from `DateFormatter`, used where `Date.HTTPFormatStyle` is unavailable.
+    // Calendar(identifier:) takes the lock, so it's only called once.
+    private static let calendar: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        return calendar
+    }()
+
+    // Kept so that the set isn't built for every date.
+    private static let components: Set<Calendar.Component> = [
+        .weekday, .day, .month, .year, .hour, .minute, .second
+    ]
+
+    /// The string from `DateFormatter`, used where `DateComponents.HTTPFormatStyle` is unavailable.
     static func formatterString(from date: Date) -> String {
         formatter.string(from: date)
     }
