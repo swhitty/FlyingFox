@@ -38,7 +38,7 @@ struct HTTPDecoder {
     var sharedRequestReplaySize: Int
 
     func decodeRequest(from bytes: AsyncBufferingSequence) async throws -> HTTPRequest {
-        // read the status line and headers from the buffer in one pass
+        // read the request line and headers from the buffer in one pass
         var head: Head?
         _ = try await bytes.scanBuffer { buffer, isComplete in
             guard let (consumed, result) = try Self.scanHead(buffer, isComplete: isComplete) else { return nil }
@@ -48,27 +48,17 @@ struct HTTPDecoder {
         guard let head else {
             throw SequenceTerminationError()
         }
-        let headers = head.headers
-        let comps = head.status
-            .split(separator: " ", maxSplits: 2, omittingEmptySubsequences: true)
-        guard comps.count == 3 else {
-            throw Error("No HTTP Method")
-        }
-
-        let method = HTTPMethod(String(comps[0]))
-        let version = HTTPVersion(String(comps[2]))
-        let target = makeTarget(from: comps[1])
         let body = try await readBody(
             from: bytes,
-            contentLength: headers[.contentLength],
-            transferEncoding: headers[.transferEncoding]
+            contentLength: head.headers.values(for: .contentLength).first,
+            transferEncoding: head.headers.values(for: .transferEncoding).first
         )
 
         return HTTPRequest(
-            method: method,
-            version: version,
-            target: target,
-            headers: HTTPHeaders(headers),
+            method: head.requestLine.method,
+            version: head.requestLine.version,
+            target: head.requestLine.target,
+            headers: head.headers,
             body: body
         )
     }
@@ -115,7 +105,10 @@ struct HTTPDecoder {
     }
 
     func makeComponents(from target: HTTPRequest.Target) -> (path: String, query: [HTTPRequest.QueryItem]) {
-        makeComponents(from: URLComponents(string: target.rawValue))
+        if target.query().isEmpty, Self.isStandardizedPath(target.path()) {
+            return (target.path(), [])
+        }
+        return makeComponents(from: URLComponents(string: target.rawValue))
     }
 
     func makeComponents(from comps: URLComponents?) -> (path: String, query: [HTTPRequest.QueryItem]) {
@@ -180,13 +173,19 @@ struct HTTPDecoder {
             .reduce(into: [HTTPHeader: String]()) { $0[$1.header] = $1.value }
     }
 
-    /// A message's status line, trimmed of whitespace, and its headers.
+    /// A request's first line and its headers.
     struct Head: Sendable {
-        var status: String
-        var headers: [HTTPHeader: String]
+        var requestLine: RequestLine
+        var headers: HTTPHeaders
     }
 
-    /// Reads the status line and the header lines up to the first empty line from the buffer, in
+    struct RequestLine: Sendable {
+        var method: HTTPMethod
+        var target: HTTPRequest.Target
+        var version: HTTPVersion
+    }
+
+    /// Reads the request line and the header lines up to the first empty line from the buffer, in
     /// place, splitting lines the same way `lines` does: on `\n`, keeping any `\r`, and ending at
     /// a line that is empty or `\r`.
     /// Returns nil while the buffer holds no complete head and more bytes may come.
@@ -198,25 +197,57 @@ struct HTTPDecoder {
         }
 
         var head = ASCIIBytes(buffer.extracting(0..<count))
-        guard var status = head.readLine(allowingUnterminated: true) else {
+        guard let firstLine = head.readLine(allowingUnterminated: true) else {
             return nil
         }
-        status.trim(.whitespace)
-        let statusLine = try status.makeString()
+        let requestLine = try readRequestLine(from: firstLine)
 
-        var headers = [HTTPHeader: String]()
+        var headers = HTTPHeaders()
+        // enough for most requests, so that adding headers doesn't rehash the ones before
+        headers.storage.reserveCapacity(8)
         while let line = head.readLine(allowingUnterminated: true), !isEmptyLine(line) {
             let (header, value) = try readHeader(from: line)
-            headers[header] = value
+            headers.setValues([value], for: header)
         }
-        return (count, Head(status: statusLine, headers: headers))
+        guard let requestLine else {
+            throw Error("No HTTP Method")
+        }
+        return (count, Head(requestLine: requestLine, headers: headers))
+    }
+
+    /// Reads the first line of a request, with or without its CR. Returns nil when a part is missing.
+    ///
+    /// RFC 9112 §3 — `request-line = method SP request-target SP HTTP-version`
+    static func readRequestLine(from line: consuming ASCIIBytes) throws -> RequestLine? {
+        line.trim(.whitespace)
+        guard let method = line.readElement(separatedBy: .space) else {
+            return nil
+        }
+        let name = try method.makeString()
+
+        while line.read(.space) { }
+        guard var target = line.readElement(separatedBy: .space) else {
+            return nil
+        }
+        // RFC 3986 §3.4 — the query starts after the first "?".
+        let path = try target.readElement(separatedBy: .questionMark)?.makeString() ?? ""
+        let query = try target.makeString()
+
+        guard !line.isEmpty else {
+            return nil
+        }
+        return RequestLine(
+            method: HTTPMethod(name),
+            target: HTTPRequest.Target(path: path, query: query),
+            version: HTTPVersion(try line.makeString())
+        )
     }
 
     /// The number of bytes up to and including the empty line that ends the head, or every byte
     /// when the sequence ends first. Returns nil while the head is incomplete.
     private static func countHead(in buffer: consuming ASCIIBytes, isComplete: Bool) -> Int? {
         let count = buffer.count
-        // the status line
+        // the request line
         guard let _ = buffer.readLine() else {
             return isComplete && count > 0 ? count : nil
         }

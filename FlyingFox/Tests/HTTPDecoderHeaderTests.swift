@@ -45,6 +45,15 @@ struct HTTPDecoderHeaderTests {
         }
     }
 
+    // RFC 3986 §2.3 — unreserved
+    @Test
+    func unreservedCharacters() {
+        let unreserved = Set("-._~0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ".utf8)
+        for byte in UInt8.min...UInt8.max {
+            #expect(ASCIIBytes.CharacterSet.unreserved.contains(byte) == unreserved.contains(byte), "\(byte)")
+        }
+    }
+
     @Test
     func whitespaceCharacters() {
         for byte in UInt8.min...UInt8.max {
