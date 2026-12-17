@@ -37,9 +37,9 @@ import Foundation
 public struct HTTPTunnel: Sendable {
 
     private let socket: AsyncSocket
-    private let buffer: AsyncBufferingSequence<AsyncSocketReadSequence>
+    private let buffer: AsyncBufferingSequence
 
-    init(socket: AsyncSocket, bytes: AsyncBufferingSequence<AsyncSocketReadSequence>) {
+    init(socket: AsyncSocket, bytes: AsyncBufferingSequence) {
         self.socket = socket
         self.buffer = bytes
     }

@@ -376,6 +376,22 @@ public struct AsyncSocketReadSequence: AsyncBufferedSequence, AsyncBufferedItera
     }
 }
 
+extension AsyncSocket: AsyncByteSource {
+
+    package func read(into span: inout OutputSpan<UInt8>) throws -> Bool {
+        do {
+            try socket.read(into: &span)
+            return true
+        } catch SocketError.blocked {
+            return false
+        }
+    }
+
+    package func waitUntilReady() async throws {
+        try await pool.suspendSocket(socket, untilReadyFor: .read)
+    }
+}
+
 public struct AsyncSocketSequence: AsyncSequence, AsyncIteratorProtocol, Sendable {
     public typealias Element = AsyncSocket
 

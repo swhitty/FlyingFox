@@ -36,11 +36,11 @@ struct HTTPConnection: Sendable {
 
     let hostname: String
     let socket: AsyncSocket
-    private let bytes: AsyncBufferingSequence<AsyncSocketReadSequence>
+    private let bytes: AsyncBufferingSequence
     private let decoder: HTTPDecoder
     private let logger: any Logging
     private let webSocketMaxFrameSize: Int
-    let requests: HTTPRequestSequence<AsyncSocketReadSequence>
+    let requests: HTTPRequestSequence
 
     init(socket: AsyncSocket, decoder: HTTPDecoder, logger: some Logging, webSocketMaxFrameSize: Int) {
         self.socket = socket
@@ -48,12 +48,12 @@ struct HTTPConnection: Sendable {
         self.logger = logger
         self.webSocketMaxFrameSize = webSocketMaxFrameSize
 
-        // Wrap socket.bytes once per connection so header parsing, body
+        // Wrap the socket once per connection so header parsing, body
         // reading, and any subsequent protocol upgrade all share a single
         // 4 KB read buffer. Without this, the HTTP decoder pulls one byte
         // per syscall through `iterator.next()` while parsing the status
         // line and headers.
-        let bytes = AsyncBufferingSequence(socket.bytes)
+        let bytes = AsyncBufferingSequence(socket)
         let (peer, identifier) = HTTPConnection.makeIdentifier(from: socket.socket)
         self.hostname = identifier
         self.bytes = bytes
@@ -137,15 +137,15 @@ extension HTTPConnection: Hashable {
 ///
 /// `complete()` ends the sequence. A request being handled finishes; a task waiting
 /// for the next request is cancelled. Copies share the same state.
-struct HTTPRequestSequence<Base: AsyncBufferedSequence>: AsyncSequence, AsyncIteratorProtocol, Sendable where Base.Element == UInt8 {
+struct HTTPRequestSequence: AsyncSequence, AsyncIteratorProtocol, Sendable {
     typealias Element = HTTPRequest
-    private let bytes: AsyncBufferingSequence<Base>
+    private let bytes: AsyncBufferingSequence
     private let remoteAddress: HTTPRequest.Address?
     private let localAddress: HTTPRequest.Address?
     private let decoder: HTTPDecoder
     private let canceller = TaskCanceller()
 
-    init(bytes: AsyncBufferingSequence<Base>, decoder: HTTPDecoder, remoteAddress: Socket.Address?, localAddress: Socket.Address?) {
+    init(bytes: AsyncBufferingSequence, decoder: HTTPDecoder, remoteAddress: Socket.Address?, localAddress: Socket.Address?) {
         self.bytes = bytes
         self.decoder = decoder
         self.remoteAddress = remoteAddress.map(HTTPRequest.Address.make)
