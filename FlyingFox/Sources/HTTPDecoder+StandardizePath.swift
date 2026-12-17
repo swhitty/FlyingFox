@@ -34,6 +34,24 @@ import Foundation
 
 extension HTTPDecoder {
 
+    /// Whether `path` is certain to be the same once standardized: absolute, of unreserved
+    /// characters, and without an empty segment or one that starts with a dot.
+    static func isStandardizedPath(_ path: String) -> Bool {
+        guard path != "/" else { return true }
+        var previous: UInt8?
+        for byte in path.utf8 {
+            if previous == nil || byte == ._slash {
+                guard byte == ._slash, previous != ._slash else { return false }
+            } else if previous == ._slash, byte == ._dot {
+                return false
+            } else if !ASCIIBytes.CharacterSet.unreserved.contains(byte) {
+                return false
+            }
+            previous = byte
+        }
+        return previous != nil && previous != ._slash
+    }
+
     static func standardizePath(_ path: String) -> String? {
         standardizePath(path, fallback: false)
     }

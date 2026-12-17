@@ -303,6 +303,37 @@ struct HTTPDecoderTests {
         )
     }
 
+    // Every path that skips standardizing must be one that standardizing leaves as it is.
+    @Test
+    func standardizedPaths_AreUnchanged() {
+        var paths = [""]
+        var last = paths
+        for _ in 0..<6 {
+            last = last.flatMap { path in ["/", ".", "a", "-"].map { path + $0 } }
+            paths += last
+        }
+        paths += ["/~fish_and-chips.html", "/0/Z/z/9", "/fish%20", "/a:b", "/a;b", "/é", "/a b"]
+
+        var count = 0
+        for path in paths where HTTPDecoder.isStandardizedPath(path) {
+            let expected = HTTPDecoder.make().makeComponents(from: URLComponents(string: path))
+            #expect(expected.path == path)
+            #expect(expected.query == [])
+            count += 1
+        }
+        #expect(count > 100)
+    }
+
+    @Test(arguments: ["/", "/user", "/user/0", "/fish.html", "/a..b/c.", "/~a_b-c"])
+    func standardizedPath_IsDetected(path: String) {
+        #expect(HTTPDecoder.isStandardizedPath(path))
+    }
+
+    @Test(arguments: ["", "a", "//", "//a", "/a/", "/a//b", "/.", "/..", "/a/../b", "/.a", "/a%2e", "/a?b", "*", "http://a/b", "/é"])
+    func unstandardizedPath_IsDetected(path: String) {
+        #expect(!HTTPDecoder.isStandardizedPath(path))
+    }
+
     // RFC 3986 §5.2.4 — dot segments are removed, including percent-encoded ones.
     @Test(arguments: [
         ("/a/%2e%2e/b", "/b"),

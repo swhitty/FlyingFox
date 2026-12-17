@@ -192,6 +192,11 @@ extension ASCIIBytes {
             CharacterSet(low: 0x03FF_6CFA_0000_0000, high: 0x57FF_FFFF_C7FF_FFFE)
         }
 
+        /// RFC 3986 §2.3 — `unreserved`: a letter, a digit or one of `-._~`.
+        static var unreserved: CharacterSet {
+            CharacterSet(low: 0x03FF_6000_0000_0000, high: 0x47FF_FFFE_87FF_FFFE)
+        }
+
         /// RFC 9110 §5.6.3 — optional whitespace (`OWS`) is space and horizontal tab.
         static var optionalWhitespace: CharacterSet {
             CharacterSet(low: 0x0000_0001_0000_0200, high: 0)
@@ -214,6 +219,8 @@ extension UInt8 {
     static var carriageReturn: UInt8 { UInt8(ascii: "\r") }
     static var colon: UInt8 { UInt8(ascii: ":") }
     static var comma: UInt8 { UInt8(ascii: ",") }
+    static var space: UInt8 { UInt8(ascii: " ") }
+    static var questionMark: UInt8 { UInt8(ascii: "?") }
 }
 
 enum ASCII {

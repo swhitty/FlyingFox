@@ -54,6 +54,27 @@ struct HTTPDecoderScanHeadTests {
         "GET /a HTTP/1.1\r\n: 1\r\n\r\n",
         "GET /a HTTP/1.1\r\nA: 1\r2\r\n\r\n",
         "  GET   /a  HTTP/1.1 extra \t\r\nEmpty:\r\nBlank: \r\nA::b\r\nTab:\tv\t\r\n\r\n",
+        "GET /a  HTTP/1.1\r\n\r\n",
+        "GET  /a HTTP/1.1\r\n\r\n",
+        "GET\t/a HTTP/1.1\r\n\r\n",
+        "GET /a\tHTTP/1.1\r\n\r\n",
+        "GET /a\r\n\r\n",
+        "GET /a \r\n\r\n",
+        "GET\r\n\r\n",
+        "   \r\nA: 1\r\n\r\n",
+        "GET\r\nA : 1\r\n\r\n",
+        "get /a http/1.0\r\n\r\n",
+        "GET ? HTTP/1.1\r\n\r\n",
+        "GET ?a=1 HTTP/1.1\r\n\r\n",
+        "GET /a? HTTP/1.1\r\n\r\n",
+        "GET /a?b=1?c=2&d HTTP/1.1\r\n\r\n",
+        "GET /a/../b//c/?d=%20e HTTP/1.1\r\n\r\n",
+        "GET http://localhost/a/b?c=1 HTTP/1.1\r\n\r\n",
+        "OPTIONS * HTTP/1.1\r\n\r\n",
+        "GET /a HTTP/1.1\r\nFish: Chips\r\nfish: Shrimp, Peas\r\nFISH: Cod\r\n\r\n",
+        "POST /a HTTP/1.1\r\nContent-Length: 9\r\nContent-Length: 2\r\n\r\nhi",
+        "POST /a HTTP/1.1\r\nTransfer-Encoding: gzip, chunked\r\n\r\n2\r\nhi\r\n0\r\n\r\n",
+        "POST /a HTTP/1.1\r\nTransfer-Encoding: chunked\r\nContent-Length: 2\r\n\r\nhi",
         "GET /café HTTP/1.1\r\nFish: Chips\u{00A0}\r\nX: Crème\r\n\r\n",
         "",
     ]
@@ -89,6 +110,15 @@ struct HTTPDecoderScanHeadTests {
         #expect(actual.last?.hasPrefix("error") == true)
     }
 
+    @Test(arguments: ["\u{FF}", "\u{FF} /a HTTP/1.1", "GET /\u{FF} HTTP/1.1", "GET /?\u{FF} HTTP/1.1", "GET /a \u{FF}"])
+    func requestLineWithInvalidUTF8_Throws(line: String) {
+        // U+FF stands for the byte 0xFF, which is never valid in UTF-8
+        let bytes = line.unicodeScalars.map { UInt8($0.value) }[...]
+        #expect(throws: AsyncSequenceError.self) {
+            _ = try HTTPDecoder.readRequestLine(from: ASCIIBytes(bytes.span))
+        }
+    }
+
     // Decodes requests until the sequence ends or decoding fails, describing each outcome.
     private func decodeAll<S: AsyncBufferedSequence<UInt8>>(
         from bytes: S,
@@ -103,7 +133,7 @@ struct HTTPDecoderScanHeadTests {
                     .map { "\($0.key.rawValue.lowercased())=\($0.value)" }
                     .sorted()
                 results.append(
-                    "\(request.method.rawValue) \(request.path) \(request.query) \(request.version.rawValue) \(headers) \(body)"
+                    "\(request.method.rawValue) \(request.target.rawValue) \(request.path) \(request.query) \(request.version.rawValue) \(headers) \(body)"
                 )
             } catch {
                 results.append("error \(type(of: error)) \(error.localizedDescription)")
