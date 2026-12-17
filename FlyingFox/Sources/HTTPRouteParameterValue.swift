@@ -109,10 +109,18 @@ public struct HTTPRouteParameterInvalid: Error { }
 public extension HTTPRoute {
 
     func extractParameters(from request: HTTPRequest) -> [HTTPRequest.RouteParameter] {
+        parameters.extractValues(from: request)
+    }
+}
+
+extension Array where Element == HTTPRoute.Parameter {
+
+    func extractValues(from request: HTTPRequest) -> [HTTPRequest.RouteParameter] {
+        guard !isEmpty else { return [] }
         let pathComponents = request.path
             .split(separator: "/", omittingEmptySubsequences: true)
 
-        return parameters
+        return self
             .compactMap {
                 switch $0 {
                 case let .path(name: name, index: index):

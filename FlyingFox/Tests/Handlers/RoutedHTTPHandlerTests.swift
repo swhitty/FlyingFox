@@ -30,7 +30,11 @@
 //
 
 @testable import FlyingFox
+@testable import FlyingSocks
 import Foundation
+#if !canImport(Darwin)
+import Synchronization
+#endif
 import Testing
 
 struct RoutedHTTPHandlerTests {
@@ -156,6 +160,84 @@ struct RoutedHTTPHandlerTests {
 
         // then
         #expect(response?.statusCode == nil)
+    }
+
+    @Test
+    func routeParameters_AreEmpty_WhenRouteHasNone() async throws {
+        var handler = RoutedHTTPHandler()
+        handler.appendRoute("GET /fish") { .make(parameters: $0.routeParameters) }
+
+        #expect(
+            try await handler.handleRequest(.make("/fish?food=chips")).bodyString == ""
+        )
+    }
+
+    // Each route's handler sees only the parameters of that route, not of one it's nested in.
+    @Test
+    func routeParameters_AreOfInnermostRoute() async throws {
+        var inner = RoutedHTTPHandler()
+        inner.appendRoute("GET /fish/chips") { .make(parameters: $0.routeParameters) }
+        inner.appendRoute("GET /fish/:inner") { .make(parameters: $0.routeParameters) }
+        var outer = RoutedHTTPHandler()
+        outer.appendRoute("GET /:outer/*", to: inner)
+        outer.appendRoute("GET /:last/*") { .make(parameters: $0.routeParameters) }
+
+        #expect(
+            try await outer.handleRequest(.make("/fish/chips")).bodyString == ""
+        )
+        #expect(
+            try await outer.handleRequest(.make("/fish/peas")).bodyString == "inner=peas"
+        )
+        #expect(
+            try await outer.handleRequest(.make("/shrimp/peas")).bodyString == "last=shrimp"
+        )
+    }
+
+    @Test
+    func routeParameters_AreOfReplacedRoute() async throws {
+        var handler = RoutedHTTPHandler()
+        handler.appendRoute("GET /fish") { .make(parameters: $0.routeParameters) }
+        handler[0].route = HTTPRoute("GET /:food")
+
+        #expect(
+            try await handler.handleRequest(.make("/chips")).bodyString == "food=chips"
+        )
+    }
+
+    @Test
+    func bodyPattern_IsEvaluated_OnlyWhenTheRestMatches() async throws {
+        let pattern = CountingPattern()
+        var handler = RoutedHTTPHandler()
+        for route in ["POST /fish", "GET /chips", "GET /fish?food=shrimp"] {
+            handler.appendRoute(HTTPRoute(route, body: pattern), to: MockHandler())
+        }
+
+        await #expect(throws: HTTPUnhandledError.self) {
+            try await handler.handleRequest(.make("/fish"))
+        }
+        #expect(pattern.count.copy() == 0)
+
+        await #expect(throws: HTTPUnhandledError.self) {
+            try await handler.handleRequest(.make("/chips"))
+        }
+        #expect(pattern.count.copy() == 1)
+    }
+}
+
+private final class CountingPattern: HTTPBodyPattern {
+    let count = Mutex(0)
+
+    func evaluate(_ body: Data) -> Bool {
+        count.withLock { $0 += 1 }
+        return true
+    }
+}
+
+private extension HTTPResponse {
+
+    static func make(parameters: [HTTPRequest.RouteParameter]) -> HTTPResponse {
+        let text = parameters.map { "\($0.name)=\($0.value)" }.joined(separator: "&")
+        return HTTPResponse(statusCode: .ok, body: Data(text.utf8))
     }
 }
 
