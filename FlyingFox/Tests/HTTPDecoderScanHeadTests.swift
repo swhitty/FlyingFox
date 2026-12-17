@@ -65,7 +65,7 @@ struct HTTPDecoderScanHeadTests {
             try await HTTPDecoder.make().decodeRequestByLines(from: $0)
         }
         let actual = await decodeAll(
-            from: AsyncBufferingSequence(ConsumingAsyncSequence(data), suggestedBufferSize: bufferSize)
+            from: AsyncBufferingSequence(data, bufferSize: bufferSize)
         ) {
             try await HTTPDecoder.make().decodeRequest(from: $0)
         }
@@ -81,7 +81,7 @@ struct HTTPDecoderScanHeadTests {
             try await HTTPDecoder.make().decodeRequestByLines(from: $0)
         }
         let actual = await decodeAll(
-            from: AsyncBufferingSequence(ConsumingAsyncSequence(data), suggestedBufferSize: bufferSize)
+            from: AsyncBufferingSequence(data, bufferSize: bufferSize)
         ) {
             try await HTTPDecoder.make().decodeRequest(from: $0)
         }

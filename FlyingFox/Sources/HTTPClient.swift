@@ -71,7 +71,7 @@ public struct HTTPClient: ~Copyable {
         // can be read through a buffer. Unbuffered, the HTTP decoder pulls one byte
         // per syscall through `iterator.next()` while parsing the status line and
         // headers.
-        return try await socket.readResponse(from: AsyncBufferingSequence(socket.bytes))
+        return try await socket.readResponse(from: AsyncBufferingSequence(socket))
     }
 
     deinit {

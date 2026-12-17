@@ -37,9 +37,15 @@ struct HTTPDecoder {
     var sharedRequestBufferSize: Int
     var sharedRequestReplaySize: Int
 
-    func decodeRequest<Base>(from bytes: AsyncBufferingSequence<Base>) async throws -> HTTPRequest where Base.Element == UInt8 {
+    func decodeRequest(from bytes: AsyncBufferingSequence) async throws -> HTTPRequest {
         // read the status line and headers from the buffer in one pass
-        guard let head = try await bytes.scanBuffer(Self.scanHead) else {
+        var head: Head?
+        _ = try await bytes.scanBuffer { buffer, isComplete in
+            guard let (consumed, result) = try Self.scanHead(buffer, isComplete: isComplete) else { return nil }
+            head = result
+            return consumed
+        }
+        guard let head else {
             throw SequenceTerminationError()
         }
         let headers = head.headers
@@ -185,13 +191,13 @@ struct HTTPDecoder {
     /// a line that is empty or `\r`.
     /// Returns nil while the buffer holds no complete head and more bytes may come.
     @Sendable
-    static func scanHead(_ buffer: ArraySlice<UInt8>, isComplete: Bool) throws -> (consumed: Int, result: Head)? {
+    static func scanHead(_ buffer: Span<UInt8>, isComplete: Bool) throws -> (consumed: Int, result: Head)? {
         // find the end of the head first, so that nothing is parsed twice when it arrives in parts
-        guard let count = countHead(in: ASCIIBytes(buffer.span), isComplete: isComplete) else {
+        guard let count = countHead(in: ASCIIBytes(buffer), isComplete: isComplete) else {
             return nil
         }
 
-        var head = ASCIIBytes(buffer.span.extracting(0..<count))
+        var head = ASCIIBytes(buffer.extracting(0..<count))
         guard var status = head.readLine(allowingUnterminated: true) else {
             return nil
         }

@@ -327,7 +327,7 @@ struct HTTPDecoderHeaderTests {
     func request_Throws_WhenHeaderIsInvalid(input: String) async {
         await #expect(throws: HTTPDecoder.Error.self) {
             try await HTTPDecoder.make().decodeRequest(
-                from: AsyncBufferingSequence(ConsumingAsyncSequence(Data(input.utf8)))
+                from: AsyncBufferingSequence(Data(input.utf8))
             )
         }
     }
@@ -344,7 +344,7 @@ struct HTTPDecoderHeaderTests {
     @Test
     func statusLine_IsTrimmed() async throws {
         let request = try await HTTPDecoder.make().decodeRequest(
-            from: AsyncBufferingSequence(ConsumingAsyncSequence(Data(" \t GET /a HTTP/1.1 \t\r\nFish:\tChips\t\r\n\r\n".utf8)))
+            from: AsyncBufferingSequence(Data(" \t GET /a HTTP/1.1 \t\r\nFish:\tChips\t\r\n\r\n".utf8))
         )
         #expect(request.method == .GET)
         #expect(request.path == "/a")

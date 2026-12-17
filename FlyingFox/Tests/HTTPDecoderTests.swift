@@ -562,7 +562,7 @@ struct HTTPDecoderTests {
 private extension HTTPDecoder {
 
     func decodeRequestFromString(_ string: String) async throws -> HTTPRequest {
-        try await decodeRequest(from: AsyncBufferingSequence(ConsumingAsyncSequence(string.data(using: .utf8)!)))
+        try await decodeRequest(from: AsyncBufferingSequence(string.data(using: .utf8)!))
     }
 
     func decodeResponseFromString(_ string: String) async throws -> HTTPResponse {
