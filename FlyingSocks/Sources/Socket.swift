@@ -257,6 +257,17 @@ public struct Socket: Sendable, Hashable {
         }
     }
 
+    /// Reads what has arrived into the span's free capacity. Throws when the span is full.
+    package func read(into span: inout OutputSpan<UInt8>) throws {
+        try span.withUnsafeMutableBufferPointer { buffer, count in
+            guard let start = buffer.baseAddress, count < buffer.count else {
+                // reading 0 bytes would return 0, the same as when the peer has disconnected
+                throw SocketError.failed(type: "Read", errno: EINVAL, message: "No free capacity")
+            }
+            count += try read(into: start + count, length: buffer.count - count)
+        }
+    }
+
     private func read(into buffer: UnsafeMutablePointer<UInt8>, length: Int) throws -> Int {
         let count = Socket.read(file.rawValue, buffer, length)
         guard count > 0 else {

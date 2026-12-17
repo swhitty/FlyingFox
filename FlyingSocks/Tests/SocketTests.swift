@@ -121,6 +121,54 @@ struct SocketTests {
     }
 
     @Test
+    func socketReadsIntoSpan_AfterItsElements() throws {
+        let (s1, s2) = try Socket.makeNonBlockingPair()
+        _ = try s1.write(Data([1, 2, 3, 4, 5]))
+
+        var bytes: [UInt8] = [0]
+        try bytes.append(addingCapacityIfAvailable: 4) { (span) throws in
+            span.append(9)
+            try s2.read(into: &span)
+        }
+        #expect(bytes == [0, 9, 1, 2, 3])
+
+        try bytes.append(addingCapacityIfAvailable: 4) { (span) throws in
+            try s2.read(into: &span)
+        }
+        #expect(bytes == [0, 9, 1, 2, 3, 4, 5])
+
+        #expect(throws: SocketError.blocked) {
+            try bytes.append(addingCapacityIfAvailable: 4) { (span) throws in
+                try s2.read(into: &span)
+            }
+        }
+        #expect(bytes.count == 7)
+
+        try s1.close()
+        try s2.close()
+    }
+
+    @Test
+    func socketReadIntoSpan_Throws_WhenSpanIsFull() throws {
+        let (s1, s2) = try Socket.makeNonBlockingPair()
+        _ = try s1.write(Data([1, 2]))
+
+        var bytes = [UInt8]()
+        #expect(throws: SocketError.failed(type: "Read", errno: EINVAL, message: "No free capacity")) {
+            try bytes.append(addingCapacityIfAvailable: 1) { (span) throws in
+                span.append(0)
+                try s2.read(into: &span)
+            }
+        }
+
+        // the bytes are still there to be read
+        #expect(try s2.read() == 1)
+
+        try s1.close()
+        try s2.close()
+    }
+
+    @Test
     func socketRead_ThrowsDisconnected_WhenPeerIsClosed() throws {
         // Reading s1 after closing it would use a descriptor that a test running in parallel
         // may already have been given, and a blocking one would hang the read.
