@@ -45,7 +45,7 @@ public extension HTTPRequest {
     }
 
     /// Values extracted from the matched route and request
-    var routeParameters: [RouteParameter] { Self.matchedRoute?.extractParameters(from: self) ?? [] }
+    var routeParameters: [RouteParameter] { Self.matchedParameters.extractValues(from: self) }
 }
 
 public extension Array where Element == HTTPRequest.RouteParameter {

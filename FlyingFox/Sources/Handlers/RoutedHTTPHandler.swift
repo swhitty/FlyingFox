@@ -31,7 +31,7 @@
 
 public struct RoutedHTTPHandler: HTTPHandler, Sendable {
 
-    private var handlers: [(route: HTTPRoute, handler: any HTTPHandler)] = []
+    private var entries: [Entry] = []
 
     public init() { }
 
@@ -79,22 +79,43 @@ public struct RoutedHTTPHandler: HTTPHandler, Sendable {
     }
 
     public func handleRequest(_ request: HTTPRequest) async throws -> HTTPResponse {
-        for entry in handlers  {
+        let nodes = request.path.split(separator: "/", omittingEmptySubsequences: true)
+        for entry in entries where entry.route.patternMatch(request: request, nodes: nodes) {
+            guard await entry.route.patternMatch(body: request.bodySequence) else { continue }
             do {
-                if let response = try await Self.handleMatchedRequest(
-                    request,
-                    to: entry.route,
-                    handler: entry.handler.handleRequest
-                ) {
-                    return response
+                return try await Self.withMatchedParameters(entry.parameters) {
+                    try await entry.handler.handleRequest(request)
                 }
             } catch is HTTPUnhandledError {
                 continue
-            } catch {
-                throw error
             }
         }
         throw HTTPUnhandledError()
+    }
+
+    private struct Entry: Sendable {
+        var route: HTTPRoute
+        var handler: any HTTPHandler
+        // made once here, because `HTTPRoute.parameters` makes them each time it's read
+        var parameters: [HTTPRoute.Parameter]
+
+        init(_ element: Element) {
+            self.route = element.route
+            self.handler = element.handler
+            self.parameters = element.route.parameters
+        }
+    }
+
+    private static func withMatchedParameters(
+        _ parameters: [HTTPRoute.Parameter],
+        operation: () async throws -> HTTPResponse
+    ) async throws -> HTTPResponse {
+        // Without parameters there is nothing to set, unless this router is inside another
+        // whose route has some, which must not be seen by this route's handler.
+        if parameters.isEmpty && HTTPRequest.matchedParameters.isEmpty {
+            return try await operation()
+        }
+        return try await HTTPRequest.$matchedParameters.withValue(parameters, operation: operation)
     }
 }
 
@@ -145,7 +166,7 @@ public extension RoutedHTTPHandler {
         handler: (HTTPRequest) async throws -> HTTPResponse
     ) async throws -> HTTPResponse? {
         if await route ~= request {
-            return try await HTTPRequest.$matchedRoute.withValue(route) {
+            return try await withMatchedParameters(route.parameters) {
                 return try await handler(request)
             }
         }
@@ -157,19 +178,19 @@ extension RoutedHTTPHandler: RangeReplaceableCollection {
     public typealias Index = Array<Element>.Index
     public typealias Element = (route: HTTPRoute, handler: any HTTPHandler)
 
-    public var startIndex: Index { handlers.startIndex }
-    public var endIndex: Index { handlers.endIndex }
+    public var startIndex: Index { entries.startIndex }
+    public var endIndex: Index { entries.endIndex }
 
     public subscript(index: Index) -> Element {
-        get { handlers[index] }
-        set { handlers[index] = newValue }
+        get { (entries[index].route, entries[index].handler) }
+        set { entries[index] = Entry(newValue) }
     }
 
     public func index(after i: Index) -> Index {
-        handlers.index(after: i)
+        entries.index(after: i)
     }
 
     public mutating func replaceSubrange(_ subrange: Range<Index>, with newElements: some Collection<Element>) {
-        handlers.replaceSubrange(subrange, with: newElements)
+        entries.replaceSubrange(subrange, with: newElements.map(Entry.init))
     }
 }

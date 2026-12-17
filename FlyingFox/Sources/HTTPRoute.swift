@@ -137,7 +137,7 @@ public struct HTTPRoute: Sendable {
         }
     }
 
-    public enum Parameter: Hashable {
+    public enum Parameter: Hashable, Sendable {
         case path(name: String, index: Int)
         case query(name: String, index: String)
 
@@ -187,7 +187,35 @@ public extension HTTPRoute {
     }
 
     static func ~= (route: HTTPRoute, request: HTTPRequest) async -> Bool {
-        await route.patternMatch(request: request)
+        let nodes = request.path.split(separator: "/", omittingEmptySubsequences: true)
+        guard route.patternMatch(request: request, nodes: nodes) else { return false }
+        return await route.patternMatch(body: request.bodySequence)
+    }
+}
+
+extension HTTPRoute {
+
+    /// Matches everything but the body, which can't be matched without waiting for it.
+    /// - Parameter nodes: the components of the request's path.
+    func patternMatch(request: HTTPRequest, nodes: [Substring]) -> Bool {
+        patternMatch(method: request.method, nodes: nodes)
+            && patternMatch(query: request.query)
+            && patternMatch(headers: request.headers)
+    }
+
+    func patternMatch(body request: HTTPBodySequence) async -> Bool {
+        guard let body = body else { return true }
+
+        guard request.canReplay else {
+            // body is large and can only be iterated one-time only so should not match it
+            return false
+        }
+
+        do {
+            return try await body.evaluate(request.get())
+        } catch {
+            return false
+        }
     }
 }
 
@@ -216,19 +244,10 @@ private extension HTTPRoute {
         return nil
     }
 
-    func patternMatch(request: HTTPRequest) async -> Bool {
-        guard patternMatch(query: request.query),
-              patternMatch(headers: request.headers),
-              await patternMatch(body: request.bodySequence) else { return false }
-
-        return patternMatch(method: request.method, path: request.path)
-    }
-
-    func patternMatch(method: HTTPMethod, path: String) -> Bool {
+    func patternMatch(method: HTTPMethod, nodes: [Substring]) -> Bool {
         guard self.methods.contains(method) else {
             return false
         }
-        let nodes = path.split(separator: "/", omittingEmptySubsequences: true)
         guard nodes.count >= self.path.count else {
             return nodes.isEmpty && self.path.first == .wildcard
         }
@@ -254,21 +273,6 @@ private extension HTTPRoute {
     func patternMatch(headers request: HTTPHeaders) -> Bool {
         return headers.allSatisfy { header, value in
             value ~= request.values(for: header)
-        }
-    }
-
-    func patternMatch(body request: HTTPBodySequence) async -> Bool {
-        guard let body = body else { return true }
-
-        guard request.canReplay else {
-            // body is large and can only be iterated one-time only so should not match it
-            return false
-        }
-
-        do {
-            return try await body.evaluate(request.get())
-        } catch {
-            return false
         }
     }
 

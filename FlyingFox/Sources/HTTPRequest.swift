@@ -43,7 +43,8 @@ public struct HTTPRequest: Sendable {
     public var remoteAddress: Address?
     public var localAddress: Address?
 
-    @TaskLocal static var matchedRoute: HTTPRoute?
+    /// The parameters of the route that matched, which `routeParameters` reads from the request.
+    @TaskLocal static var matchedParameters: [HTTPRoute.Parameter] = []
 
     public var bodyData: Data {
         get async throws {
