@@ -105,6 +105,22 @@ struct WSHandlerTests {
     }
 
     @Test
+    func emptyMessages_AreSentAsOneEmptyFrame() {
+        let handler = MessageFrameWSHandler.make()
+
+        #expect(
+            handler.makeFrames(for: .text("")) == [
+                .make(fin: true, opcode: .text, payload: Data())
+            ]
+        )
+        #expect(
+            handler.makeFrames(for: .data(Data())) == [
+                .make(fin: true, opcode: .binary, payload: Data())
+            ]
+        )
+    }
+
+    @Test
     func messages_ThrowError_WhenAttemptedToBeConvertedToResponseFrames() {
         let handler = MessageFrameWSHandler.make()
         #expect(throws: MessageFrameWSHandler.FrameError.self) {
