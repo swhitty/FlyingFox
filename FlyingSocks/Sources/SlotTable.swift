@@ -37,7 +37,7 @@
 struct Waiter: ~Copyable, Sendable {
     let id: ID
     let events: Socket.Events
-    private var continuation: UnsafeContinuation<Void, any Error>?
+    fileprivate var continuation: UnsafeContinuation<Void, any Error>?
 
     /// Identifies one wait. A closed socket's descriptor can be reused while the task that waited
     /// for it is still being cancelled, which must not cancel a task waiting for the new socket.
@@ -61,8 +61,8 @@ struct Waiter: ~Copyable, Sendable {
 /// The tasks waiting for a socket: at most one to read and one to write.
 struct Slot: ~Copyable, Sendable {
     // a task waiting for both events is kept in `read`
-    private var read: Waiter?
-    private var write: Waiter?
+    fileprivate var read: Waiter?
+    fileprivate var write: Waiter?
 
     init() { }
 
@@ -127,6 +127,34 @@ private extension Optional where Wrapped == Waiter {
         case .some(let waiter): waiter.events
         case .none: []
         }
+    }
+}
+
+/// Tasks taken from their slots while holding the pool's lock, to resume once it is released.
+///
+/// Replace the array with a `UniqueArray` of waiters once the minimum supported Swift version
+/// includes it.
+struct ReadyList: ~Copyable {
+    private var tasks = [(continuation: UnsafeContinuation<Void, any Error>, result: Result<Void, any Error>)]()
+
+    mutating func add(_ slot: consuming Slot, with result: Result<Void, any Error>) {
+        if let continuation = slot.read?.continuation.take() {
+            tasks.append((continuation, result))
+        }
+        if let continuation = slot.write?.continuation.take() {
+            tasks.append((continuation, result))
+        }
+    }
+
+    mutating func resumeAll() {
+        for task in tasks {
+            task.continuation.resume(with: task.result)
+        }
+        tasks.removeAll(keepingCapacity: true)
+    }
+
+    deinit {
+        precondition(tasks.isEmpty, "ReadyList dropped without resuming its tasks")
     }
 }
 
