@@ -250,13 +250,16 @@ public final class SocketPool<Queue: EventQueue>: AsyncSocketPool {
         // The copy waits without the lock. A one-shot queue keeps its sockets in the kernel, so
         // one copy sees them all; any other is copied for each wait to see those added since.
         var queue = copyQueue()
+        var ready = ReadyList()
         while true {
-            for notification in try queue.value.getNotifications() {
-                let slot = shared.withLock {
-                    takeWaiters(for: notification, from: &$0)
+            let notifications = try queue.value.getNotifications()
+            // one lock for the batch, which tasks resumed along the way would contend for
+            shared.withLock {
+                for notification in notifications {
+                    ready.add(takeWaiters(for: notification, from: &$0), with: notification.result)
                 }
-                slot.resume(with: notification.result)
             }
+            ready.resumeAll()
             if !queue.value.isOneShot {
                 queue = copyQueue()
             }

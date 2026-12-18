@@ -190,6 +190,22 @@ struct SlotTableTests {
         }
     }
 
+    @Test
+    func readyList_ResumesEveryWaiterOnce() async throws {
+        try await withWaiters { reader, readerID, writer, writerID in
+            var table = SlotTable()
+            table.add(Waiter(reader, id: readerID, events: .read), for: .validMock)
+            table.add(Waiter(writer, id: writerID, events: .write), for: .validMock)
+
+            var ready = ReadyList()
+            ready.add(table.take([.read, .write], for: .validMock), with: .success(()))
+            ready.add(Slot(), with: .success(()))
+            ready.resumeAll()
+            // nothing is left to resume twice
+            ready.resumeAll()
+        }
+    }
+
     typealias Continuation = UnsafeContinuation<Void, any Error>
 
     /// Calls `body` with the continuations of two suspended tasks, which it must resume.
