@@ -31,12 +31,16 @@
 
 import FlyingSocks
 import Foundation
+#if !canImport(Darwin)
+import Synchronization
+#endif
 
 struct HTTPConnection: Sendable {
 
     let hostname: String
     let socket: AsyncSocket
     private let bytes: AsyncBufferingSequence
+    private let output = OutputBuffer()
     private let decoder: HTTPDecoder
     private let logger: any Logging
     private let webSocketMaxFrameSize: Int
@@ -76,11 +80,13 @@ struct HTTPConnection: Sendable {
         if response.headers[.date] == nil {
             response.headers[.date] = HTTPDate.string(from: Date())
         }
-        let header = HTTPEncoder.encodeResponseHeader(response)
-
         switch response.payload {
         case .httpBody(let sequence):
-            try await socket.write(header)
+            if let body = sequence.storage.data, body.count <= Self.maxBodySizeSentWithHead {
+                // a small body shares the write, and so the packet, of its head
+                return try await sendHead(of: response, followedBy: body)
+            }
+            try await sendHead(of: response)
             var sent = 0
             for try await chunk in sequence {
                 do {
@@ -92,15 +98,28 @@ struct HTTPConnection: Sendable {
                 }
             }
         case .webSocket(let handler):
+            try await sendHead(of: response)
             let tunnel = WSTunnelHandler(handler: handler, maxFrameSize: webSocketMaxFrameSize)
-            try await switchToTunnel(with: tunnel, response: header, protocol: "websocket")
+            try await switchToTunnel(with: tunnel, protocol: "websocket")
         case .tunnel(let handler):
-            try await switchToTunnel(with: handler, response: header, protocol: "tunnel")
+            try await sendHead(of: response)
+            try await switchToTunnel(with: handler, protocol: "tunnel")
         }
     }
 
-    func switchToTunnel(with handler: some HTTPTunnelHandler, response: Data, protocol name: String) async throws {
-        try await socket.write(response)
+    static let maxBodySizeSentWithHead = 4096
+
+    /// Encodes the head, and `body`, into the connection's buffer and sends them with one write.
+    private func sendHead(of response: HTTPResponse, followedBy body: Data = Data()) async throws {
+        var bytes = output.take()
+        defer { output.put(bytes) }
+        bytes.removeAll(keepingCapacity: true)
+        HTTPEncoder.encodeResponseHead(response, followedBy: body, into: &bytes)
+        let slice = bytes[...]
+        try await socket.write(slice.span)
+    }
+
+    func switchToTunnel(with handler: some HTTPTunnelHandler, protocol name: String) async throws {
         logger.logSwitchProtocol(self, to: name)
         requests.complete()
         // the connection-wide buffered stream, so bytes already read past the request reach
@@ -119,6 +138,24 @@ struct HTTPConnection: Sendable {
         init(_ description: String) {
             self.errorDescription = description
         }
+    }
+}
+
+/// The bytes of the response a connection last sent, kept so the next reuses their allocation.
+private final class OutputBuffer: Sendable {
+    private let bytes = Mutex([UInt8]())
+
+    /// Removes the buffer, so it can be changed without the lock while a response is sent.
+    func take() -> [UInt8] {
+        bytes.withLock { bytes in
+            let taken = bytes
+            bytes = []
+            return taken
+        }
+    }
+
+    func put(_ buffer: [UInt8]) {
+        bytes.withLock { $0 = buffer }
     }
 }
 

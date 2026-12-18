@@ -91,24 +91,24 @@ struct HTTPEncoderTests {
     }
 
     @Test
-    func headerLines_EndWithCarriageReturnLineFeed() {
+    func responseHead_EndsWithEmptyLine() {
         #expect(
             HTTPEncoder
-                .makeHeaderLines(from: .make())
-                .last == "\r\n"
+                .encodeResponseHead(.make())
+                .hasSuffix("\r\n\r\n")
         )
 
         #expect(
             HTTPEncoder
-                .makeHeaderLines(from: .make(headers: [.connection: "keep", .contentType: "none"]))
-                .last == "\r\n"
+                .encodeResponseHead(.make(headers: [.connection: "keep", .contentType: "none"]))
+                .hasSuffix("\r\n\r\n")
         )
     }
 
     @Test
-    func encodesResponseHeader() throws {
+    func encodesResponseHead() {
         #expect(
-            HTTPEncoder.encodeResponseHeader(
+            HTTPEncoder.encodeResponseHead(
                 .make(version: .http11,
                       statusCode: .ok,
                       headers: [:],
@@ -118,7 +118,170 @@ struct HTTPEncoderTests {
             Content-Length: 12\r
             \r
 
-            """.data(using: .utf8)
+            """
+        )
+    }
+
+    @Test
+    func encodesResponseHead_WithoutHeaders() {
+        // a tunnel has neither Content-Length nor Transfer-Encoding
+        #expect(
+            HTTPEncoder.encodeResponseHead(
+                HTTPResponse(tunnel: EchoTunnelHandler())
+            ) == "HTTP/1.1 200 OK\r\n\r\n"
+        )
+    }
+
+    @Test
+    func encodesResponseHead_WithoutPhrase() {
+        #expect(
+            HTTPEncoder.encodeResponseHead(
+                HTTPResponse(statusCode: HTTPStatusCode(299, phrase: ""), tunnel: EchoTunnelHandler())
+            ) == "HTTP/1.1 299 \r\n\r\n"
+        )
+    }
+
+    @Test
+    func encodesResponseHead_SortingHeadersByName() {
+        #expect(
+            HTTPEncoder.encodeResponseHead(
+                .make(statusCode: .notFound,
+                      headers: [
+                        .init("x-flying"): "Fox",
+                        .location: "Swan Hill",
+                        .contentType: "text/plain; charset=utf-8",
+                        .init("ETag"): "\"🦊\"",
+                        .connection: "keep-alive",
+                        .init("Zebra"): ""
+                      ])
+            ) == """
+            HTTP/1.1 404 Not Found\r
+            Connection: keep-alive\r
+            Content-Length: 0\r
+            Content-Type: text/plain; charset=utf-8\r
+            ETag: "🦊"\r
+            Location: Swan Hill\r
+            Zebra: \r
+            x-flying: Fox\r
+            \r
+
+            """
+        )
+    }
+
+    @Test
+    func encodesResponseHead_CombiningRepeatedValues() {
+        var headers = HTTPHeaders()
+        headers.addValue("no-cache", for: .cacheControl)
+        headers.addValue("no-store", for: .cacheControl)
+        headers.addValue("max-age=0", for: .cacheControl)
+        headers.addValue("Accept-Encoding", for: .init("Vary"))
+
+        #expect(
+            HTTPEncoder.encodeResponseHead(
+                .make(headers: headers)
+            ) == """
+            HTTP/1.1 200 OK\r
+            Cache-Control: no-cache, no-store, max-age=0\r
+            Content-Length: 0\r
+            Vary: Accept-Encoding\r
+            \r
+
+            """
+        )
+    }
+
+    @Test
+    func encodesResponseHead_RepeatingValuesThatCannotCombine() {
+        var headers = HTTPHeaders()
+        headers.addValue("Fish", for: .setCookie)
+        headers.addValue("Chips", for: .setCookie)
+        headers.addValue("\"a\"", for: .eTag)
+        headers.addValue("\"b\"", for: .eTag)
+
+        #expect(
+            HTTPEncoder.encodeResponseHead(
+                .make(headers: headers)
+            ) == """
+            HTTP/1.1 200 OK\r
+            Content-Length: 0\r
+            ETag: "a"\r
+            ETag: "b"\r
+            Set-Cookie: Fish\r
+            Set-Cookie: Chips\r
+            \r
+
+            """
+        )
+    }
+
+    @Test
+    func encodesResponseHead_WithoutValues() {
+        var headers = HTTPHeaders()
+        headers.setValues([], for: .cacheControl)
+        headers.setValues([], for: .setCookie)
+
+        #expect(
+            HTTPEncoder.encodeResponseHead(
+                .make(headers: headers)
+            ) == """
+            HTTP/1.1 200 OK\r
+            Cache-Control: \r
+            Content-Length: 0\r
+            \r
+
+            """
+        )
+    }
+
+    @Test
+    func encodesResponseHead_KeepingSuppliedContentLength() {
+        #expect(
+            HTTPEncoder.encodeResponseHead(
+                .make(headers: [.contentLength: "100"], body: Data([0x01]))
+            ) == """
+            HTTP/1.1 200 OK\r
+            Content-Length: 100\r
+            \r
+
+            """
+        )
+    }
+
+    @Test
+    func encodesResponseHead_WithTransferEncoding_WhenBodyIsStreamed() {
+        #expect(
+            HTTPEncoder.encodeResponseHead(
+                .makeChunked(headers: [.contentType: "text/plain"], body: Data([0x01]))
+            ) == """
+            HTTP/1.1 200 OK\r
+            Content-Type: text/plain\r
+            Transfer-Encoding: chunked\r
+            \r
+
+            """
+        )
+    }
+
+    @Test
+    func encodesResponseHead_AfterBytes_FollowedByBody() {
+        var bytes = Array("Fish".utf8)
+        // a small capacity makes the array grow for the head
+        bytes.reserveCapacity(8)
+
+        HTTPEncoder.encodeResponseHead(
+            .make(headers: [.contentLength: "5"]),
+            followedBy: Data("Chips".utf8),
+            into: &bytes
+        )
+
+        #expect(
+            String(decoding: bytes, as: UTF8.self) == """
+            FishHTTP/1.1 200 OK\r
+            Content-Length: 5\r
+            \r
+            Chips
+            """
         )
     }
 
@@ -215,10 +378,24 @@ private extension HTTPVersion {
     static let http2 = HTTPVersion("HTTP/2")
 }
 
+private struct EchoTunnelHandler: HTTPTunnelHandler {
+    func handleTunnel(_ tunnel: HTTPTunnel) async throws { }
+}
+
 private extension HTTPEncoder {
 
+    static func encodeResponseHead(_ response: HTTPResponse) -> String {
+        var bytes = [UInt8]()
+        encodeResponseHead(response, into: &bytes)
+        return String(decoding: bytes, as: UTF8.self)
+    }
+
+    static func makeHeaderLines(from response: HTTPResponse) -> [String] {
+        encodeResponseHead(response).components(separatedBy: "\r\n")
+    }
+
     static func encodeResponse(_ response: HTTPResponse) async throws -> Data {
-        var data = encodeResponseHeader(response)
+        var data = Data(encodeResponseHead(response).utf8)
         switch response.payload {
         case .httpBody(let sequence):
             for try await chunk in sequence {
