@@ -403,9 +403,13 @@ public struct Socket: Sendable, Hashable {
     }
 
     /// Writes bytes from the start of the span, returning how many the socket accepted.
+    /// Throws when the span is empty.
     package func write(_ span: Span<UInt8>) throws -> Int {
         try span.withUnsafeBytes { buffer in
-            guard let start = buffer.baseAddress, buffer.count > 0 else { return 0 }
+            guard let start = buffer.baseAddress, buffer.count > 0 else {
+                // writing 0 bytes would return 0, which says nothing about the socket
+                throw SocketError.failed(type: "Write", errno: EINVAL, message: "No bytes to write")
+            }
             return try write(start, length: buffer.count)
         }
     }
