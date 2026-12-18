@@ -145,7 +145,7 @@ struct AsyncBufferingSequenceTests {
     func cancellation_isThrown_thenSourceIsReadAgain() async throws {
         // an empty read is tried once more before waiting
         let script = Script([.suspend, .suspend, .chunk([1])])
-        let sequence = AsyncBufferingSequence(ScriptedSource(script))
+        let sequence = AsyncBufferingSequence(ScriptedSource(script), readAgains: 1...1)
 
         let task = Task {
             var iterator = sequence.makeAsyncIterator()
@@ -164,7 +164,7 @@ struct AsyncBufferingSequenceTests {
     @Test
     func emptyRead_isTriedAgain_beforeWaiting() async throws {
         let script = Script([.suspend, .chunk([1])])
-        let sequence = AsyncBufferingSequence(ScriptedSource(script))
+        let sequence = AsyncBufferingSequence(ScriptedSource(script), readAgains: 1...1)
 
         // waiting for the scripted source would outlast the timeout
         let task = Task(timeout: 5) {
@@ -173,6 +173,34 @@ struct AsyncBufferingSequenceTests {
         }
         #expect(try await task.value == 1)
         #expect(script.requests.count == 2)
+    }
+
+    @Test
+    func emptyRead_waitsAtOnce_whenNoReadAgainIsAllowed() async throws {
+        let script = Script([.suspend, .chunk([1])])
+        let sequence = AsyncBufferingSequence(ScriptedSource(script), readAgains: 0...0)
+
+        let reads = try await sequence.readsBeforeWaiting(script)
+
+        #expect(reads == 1)
+    }
+
+    @Test
+    func emptyRead_isTriedAgainMoreOften_afterReadAgainFindsBytes() async throws {
+        let script = Script([.suspend, .chunk([1])] + Array(repeating: .suspend, count: 12))
+        let sequence = AsyncBufferingSequence(ScriptedSource(script), readAgains: 1...4)
+
+        // the read again finds the byte
+        var iterator = sequence.makeAsyncIterator()
+        #expect(try await iterator.next() == 1)
+        #expect(script.requests.count == 2)
+
+        // so the next empty read is tried again as many times as allowed
+        #expect(try await sequence.readsBeforeWaiting(script) == 5)
+        // and half as many after each wait where they all missed
+        #expect(try await sequence.readsBeforeWaiting(script) == 3)
+        #expect(try await sequence.readsBeforeWaiting(script) == 2)
+        #expect(try await sequence.readsBeforeWaiting(script) == 2)
     }
 
     @Test
@@ -342,7 +370,7 @@ struct AsyncBufferingSequenceTests {
     func concurrentRead_duringRefill_isFatal() async {
         await #expect(processExitsWith: .failure) {
             let script = Script([.suspend, .suspend])
-            let sequence = AsyncBufferingSequence(ScriptedSource(script))
+            let sequence = AsyncBufferingSequence(ScriptedSource(script), readAgains: 1...1)
             let task = Task {
                 var iterator = sequence.makeAsyncIterator()
                 return try await iterator.next()
@@ -358,6 +386,23 @@ struct AsyncBufferingSequenceTests {
 }
 
 private extension AsyncBufferingSequence {
+
+    /// Reads until the sequence waits for its source, then cancels the wait.
+    /// - Returns: How many times the source was read.
+    func readsBeforeWaiting(_ script: Script) async throws -> Int {
+        let before = script.requests.count
+        let waits = script.waits
+        let task = Task {
+            var iterator = makeAsyncIterator()
+            return try await iterator.next()
+        }
+        await script.waitForWaits(waits + 1)
+        task.cancel()
+        await #expect(throws: CancellationError.self) {
+            try await task.value
+        }
+        return script.requests.count - before
+    }
 
     /// Consumes up to and including the first zero, returning the bytes before it.
     func scanToZero() async throws -> [UInt8]? {
@@ -382,10 +427,10 @@ private final class Script: Sendable {
         case suspend
     }
 
-    private let state: Mutex<(steps: [Step], requests: [Int])>
+    private let state: Mutex<(steps: [Step], requests: [Int], waits: Int)>
 
     init(_ steps: [Step]) {
-        self.state = Mutex((steps, []))
+        self.state = Mutex((steps, [], 0))
     }
 
     /// The capacity offered by each read so far.
@@ -402,6 +447,21 @@ private final class Script: Sendable {
 
     func waitForRequests(_ count: Int) async {
         while requests.count < count {
+            await Task.yield()
+        }
+    }
+
+    /// How many times the source has been waited for.
+    var waits: Int {
+        state.withLock { $0.waits }
+    }
+
+    func addWait() {
+        state.withLock { $0.waits += 1 }
+    }
+
+    func waitForWaits(_ count: Int) async {
+        while waits < count {
             await Task.yield()
         }
     }
@@ -432,6 +492,7 @@ private struct ScriptedSource: AsyncByteSource {
     }
 
     func waitUntilReady() async throws {
+        script.addWait()
         try await Task.sleep(nanoseconds: 60_000_000_000)
     }
 }

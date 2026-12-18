@@ -144,6 +144,13 @@ What this means in practice:
 - **Count every byte before writing it.** An `OutputSpan` can't grow, and appending past its capacity traps. A change to what the encoder writes must change its `capacity` to match.
 - **Take the buffer out of `OutputBuffer` to change it, and put it back after.** Its lock is never held while a response is sent.
 
+## Reading requests
+
+`AsyncBufferingSequence` reads a connection's bytes. A read that finds nothing can yield and read again before it waits in the pool, and `defaultReadAgains` says how many times on each platform.
+
+- **Measure on a platform before changing its count.** Reading again is faster on Linux and slower on macOS, so a result from one says nothing about the other.
+- **Pass `readAgains:` in a test that depends on how many reads come before a wait**, so it runs the same on every platform.
+
 ## Socket pools and event queues
 
 `SocketPool` is a `final class` that guards its event queue and a `SlotTable` of waiting tasks with one `Mutex`. It runs `EventQueue.getNotifications()` (a blocking `kevent` or `epoll_wait`) on its own serial `DispatchQueue`, using a copy of the queue struct.

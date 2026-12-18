@@ -42,8 +42,28 @@ package struct AsyncBufferingSequence: AsyncBufferedSequence, Sendable {
 
     private let storage: Storage
 
-    package init(_ source: some AsyncByteSource, bufferSize: Int = 4096) {
-        self.storage = Storage(source: source, bufferSize: bufferSize)
+    /// - Parameter readAgains: How many times a read that finds nothing yields and reads again
+    ///   before it waits for the source. Each wait starts from the fewest. A read again that
+    ///   finds bytes raises the count to the most, and a wait where every one missed halves it.
+    package init(
+        _ source: some AsyncByteSource,
+        bufferSize: Int = 4096,
+        readAgains: ClosedRange<Int> = AsyncBufferingSequence.defaultReadAgains
+    ) {
+        self.storage = Storage(source: source, bufferSize: bufferSize, readAgains: readAgains)
+    }
+
+    /// Reading again pays when the server's threads are all busy, as the next bytes arrive while
+    /// other tasks run: measured on Linux with 4 CPUs. With cores to spare the yield returns
+    /// before the bytes arrive, and waiting at once is faster: measured on macOS.
+    package static var defaultReadAgains: ClosedRange<Int> {
+    #if canImport(Darwin)
+        return 0...0
+    #elseif os(Linux)
+        return 1...8
+    #else
+        return 1...1
+    #endif
     }
 
     package func makeAsyncIterator() -> AsyncIterator {
@@ -86,8 +106,8 @@ private extension AsyncBufferingSequence {
         private let buffer: Mutex<BufferedBytes>
         private let source: any AsyncByteSource
 
-        init(source: some AsyncByteSource, bufferSize: Int) {
-            self.buffer = Mutex(BufferedBytes(size: bufferSize))
+        init(source: some AsyncByteSource, bufferSize: Int, readAgains: ClosedRange<Int>) {
+            self.buffer = Mutex(BufferedBytes(size: bufferSize, readAgains: readAgains))
             self.source = source
         }
 
@@ -97,11 +117,19 @@ private extension AsyncBufferingSequence {
             _ body: (_ bytes: inout BufferedBytes, _ isComplete: Bool) throws -> T?
         ) async throws -> T? {
             var isWaiting = false
-            var isRetrying = false
+            var misses = 0
             while true {
-                let next = try buffer.withLock {
+                let (next, readAgains) = try buffer.withLock {
                     if isWaiting { $0.endWaiting() }
-                    return try $0.next(from: source, body)
+                    let next = try $0.next(from: source, body)
+                    let readAgains = $0.readAgains
+                    switch next {
+                    case .result:
+                        if misses > 0 { $0.readAgainFoundBytes() }
+                    case .wait:
+                        if misses == readAgains { $0.readAgainsMissed() }
+                    }
+                    return (next, readAgains)
                 }
                 switch next {
                 case .result(let result):
@@ -109,12 +137,13 @@ private extension AsyncBufferingSequence {
                 case .wait:
                     isWaiting = true
                 }
-                // let other tasks run and read again, as waiting costs more than a second read
-                isRetrying.toggle()
-                if isRetrying {
+                // let other tasks run and read again, where that costs less than waiting
+                if misses < readAgains {
+                    misses += 1
                     await Task.yield()
                     continue
                 }
+                misses = 0
                 do {
                     try await source.waitUntilReady()
                 } catch {
@@ -133,9 +162,14 @@ private struct BufferedBytes: Sendable {
     private var consumed = 0
     private var isWaiting = false
     private var isComplete = false
+    private let readAgainsAllowed: ClosedRange<Int>
+    /// How many times the next read that finds nothing is tried again before waiting.
+    private(set) var readAgains: Int
 
-    init(size: Int) {
+    init(size: Int, readAgains: ClosedRange<Int>) {
         self.size = size
+        self.readAgainsAllowed = readAgains
+        self.readAgains = readAgains.lowerBound
         bytes.reserveCapacity(size)
     }
 
@@ -168,6 +202,16 @@ private struct BufferedBytes: Sendable {
 
     mutating func endWaiting() {
         isWaiting = false
+    }
+
+    /// Reading again is worth doing more often.
+    mutating func readAgainFoundBytes() {
+        readAgains = readAgainsAllowed.upperBound
+    }
+
+    /// Every read again missed, so the next wait tries half as many.
+    mutating func readAgainsMissed() {
+        readAgains = max(readAgainsAllowed.lowerBound, readAgains / 2)
     }
 
     /// Reads after the bytes not yet consumed. Returns false when nothing has arrived.
