@@ -143,14 +143,15 @@ struct AsyncBufferingSequenceTests {
 
     @Test
     func cancellation_isThrown_thenSourceIsReadAgain() async throws {
-        let script = Script([.suspend, .chunk([1])])
+        // an empty read is tried once more before waiting
+        let script = Script([.suspend, .suspend, .chunk([1])])
         let sequence = AsyncBufferingSequence(ScriptedSource(script))
 
         let task = Task {
             var iterator = sequence.makeAsyncIterator()
             return try await iterator.next()
         }
-        await script.waitForRequests(1)
+        await script.waitForRequests(2)
         task.cancel()
         await #expect(throws: CancellationError.self) {
             try await task.value
@@ -158,6 +159,20 @@ struct AsyncBufferingSequenceTests {
 
         var iterator = sequence.makeAsyncIterator()
         #expect(try await iterator.next() == 1)
+    }
+
+    @Test
+    func emptyRead_isTriedAgain_beforeWaiting() async throws {
+        let script = Script([.suspend, .chunk([1])])
+        let sequence = AsyncBufferingSequence(ScriptedSource(script))
+
+        // waiting for the scripted source would outlast the timeout
+        let task = Task(timeout: 5) {
+            var iterator = sequence.makeAsyncIterator()
+            return try await iterator.next()
+        }
+        #expect(try await task.value == 1)
+        #expect(script.requests.count == 2)
     }
 
     @Test
@@ -326,7 +341,7 @@ struct AsyncBufferingSequenceTests {
     @Test
     func concurrentRead_duringRefill_isFatal() async {
         await #expect(processExitsWith: .failure) {
-            let script = Script([.suspend])
+            let script = Script([.suspend, .suspend])
             let sequence = AsyncBufferingSequence(ScriptedSource(script))
             let task = Task {
                 var iterator = sequence.makeAsyncIterator()
