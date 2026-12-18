@@ -295,7 +295,12 @@ private struct EPOLLEvents: OptionSet, Hashable {
     static let err = EPOLLEvents(rawValue: UInt32(EPOLLERR))
     static let pri = EPOLLEvents(rawValue: UInt32(EPOLLPRI))
     static let edgeTriggered = EPOLLEvents(rawValue: UInt32(EPOLLET))
+#if canImport(Android)
+    // the NDK defines EPOLLONESHOT with a cast that Swift doesn't import
+    static let oneShot = EPOLLEvents(rawValue: 1 << 30)
+#else
     static let oneShot = EPOLLEvents(rawValue: UInt32(EPOLLONESHOT))
+#endif
 #else
     static let read = EPOLLEvents(rawValue: EPOLLIN.rawValue)
     static let write = EPOLLEvents(rawValue: EPOLLOUT.rawValue)
