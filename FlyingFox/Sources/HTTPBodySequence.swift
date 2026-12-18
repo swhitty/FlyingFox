@@ -95,8 +95,11 @@ public struct HTTPBodySequence: Sendable, AsyncSequence {
         var bufferSize: Int
         var flusher: (any Flushable)?
         var canReplay: Bool
+        /// The whole body, when it's already in memory.
+        var data: Data?
 
         init(data: Data, bufferSize: Int) {
+            self.data = data
             self.sequence = AsyncBufferedCollection(data)
             self.count = data.count
             self.bufferSize = bufferSize

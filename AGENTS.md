@@ -137,6 +137,13 @@ What this means in practice:
   #expect(count == 2)
   ```
 
+## Encoding responses
+
+`HTTPEncoder.encodeResponseHead` writes a response head, and a small body after it, as bytes through an `OutputSpan<UInt8>` into a buffer each `HTTPConnection` keeps and reuses.
+
+- **Count every byte before writing it.** An `OutputSpan` can't grow, and appending past its capacity traps. A change to what the encoder writes must change its `capacity` to match.
+- **Take the buffer out of `OutputBuffer` to change it, and put it back after.** Its lock is never held while a response is sent.
+
 ## Socket pools and event queues
 
 `SocketPool` runs `EventQueue.getNotifications()` (a blocking `kevent` or `epoll_wait`) on its own serial `DispatchQueue`, using a copy of the queue struct.

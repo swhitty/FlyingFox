@@ -159,6 +159,107 @@ struct HTTPConnectionTests {
         )
     }
 
+    #if !canImport(WinSDK)
+    @Test
+    func connectionResponse_SendsSmallBodyWithHead_InOneWrite() async throws {
+        // each write to a datagram socket is read whole, and on its own
+        let (s1, s2) = try await AsyncSocket.makePair(pool: .client, type: .datagram)
+        let connection = HTTPConnection(socket: s1)
+
+        try await connection.sendResponse(
+            .make(headers: [.date: "Sun, 06 Nov 1994 08:49:37 GMT"],
+                  body: "Hello World!".data(using: .utf8)!)
+        )
+
+        #expect(
+            try await String(decoding: s2.read(atMost: 4096), as: UTF8.self) == """
+            HTTP/1.1 200 OK\r
+            Content-Length: 12\r
+            Date: Sun, 06 Nov 1994 08:49:37 GMT\r
+            \r
+            Hello World!
+            """
+        )
+        try await s1.close()
+        try await s2.close()
+    }
+
+    @Test
+    func connectionResponse_SendsStreamedBodyAfterHead() async throws {
+        let (s1, s2) = try await AsyncSocket.makePair(pool: .client, type: .datagram)
+        let connection = HTTPConnection(socket: s1)
+
+        try await connection.sendResponse(
+            .makeChunked(headers: [.date: "Sun, 06 Nov 1994 08:49:37 GMT"],
+                         body: "Hello".data(using: .utf8)!)
+        )
+
+        #expect(
+            try await String(decoding: s2.read(atMost: 4096), as: UTF8.self) == """
+            HTTP/1.1 200 OK\r
+            Date: Sun, 06 Nov 1994 08:49:37 GMT\r
+            Transfer-Encoding: chunked\r
+            \r
+
+            """
+        )
+        try await s1.close()
+        try await s2.close()
+    }
+    #endif
+
+    // a body is sent along with the head when it is small, and after it when it is large
+    @Test(arguments: [0, 1, 4096, 4097, 1_000_000])
+    func connectionResponse_SendsWholeBody(count: Int) async throws {
+        let (s1, s2) = try await AsyncSocket.makePair()
+        let connection = HTTPConnection(socket: s1)
+        let body = Data((0..<count).map { UInt8(truncatingIfNeeded: $0) })
+
+        async let sent: Void = connection.sendResponse(
+            .make(headers: [.date: "Sun, 06 Nov 1994 08:49:37 GMT"], body: body)
+        )
+        let head = """
+        HTTP/1.1 200 OK\r
+        Content-Length: \(count)\r
+        Date: Sun, 06 Nov 1994 08:49:37 GMT\r
+        \r
+
+        """
+        #expect(try await s2.readString(length: head.utf8.count) == head)
+        #expect(try await Data(s2.read(bytes: count)) == body)
+        try await sent
+        try await s1.close()
+        try await s2.close()
+    }
+
+    @Test
+    func connectionResponses_DoNotIncludeBytesOfEarlierResponses() async throws {
+        let (s1, s2) = try await AsyncSocket.makePair()
+        let connection = HTTPConnection(socket: s1)
+
+        // every response is encoded into the same buffer
+        for body in ["A much longer body than those that follow it", "", "Fish", "Chips"] {
+            try await connection.sendResponse(
+                .make(headers: [.date: "Sun, 06 Nov 1994 08:49:37 GMT"], body: body.data(using: .utf8)!)
+            )
+            let response = """
+            HTTP/1.1 200 OK\r
+            Content-Length: \(body.utf8.count)\r
+            Date: Sun, 06 Nov 1994 08:49:37 GMT\r
+            \r
+            \(body)
+            """
+            #expect(try await s2.readString(length: response.utf8.count) == response)
+        }
+
+        // nothing was sent after the last response
+        try await s1.close()
+        await #expect(throws: SocketError.disconnected) {
+            try await s2.read()
+        }
+        try await s2.close()
+    }
+
     @Test
     func connectionResponse_IncludesGeneratedDateHeader() async throws {
         let (s1, s2) = try await AsyncSocket.makePair()

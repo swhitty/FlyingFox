@@ -29,37 +29,71 @@
 //  SOFTWARE.
 //
 
+import FlyingSocks
 import Foundation
 
 struct HTTPEncoder {
 
-    static func makeHeaderLines(from response: HTTPResponse) -> [String] {
-        let status = [response.version.rawValue,
-                      String(response.statusCode.code),
-                      response.statusCode.phrase].joined(separator: " ")
+    /// Appends the head of `response` to `bytes`, then `body`. The head is its status line, its
+    /// headers sorted by name and an empty line.
+    static func encodeResponseHead(_ response: HTTPResponse, followedBy body: Data = Data(), into bytes: inout [UInt8]) {
+        let headers = makeHeaders(for: response).storage.sorted { $0.key.rawValue < $1.key.rawValue }
+        let code = String(response.statusCode.code)
 
-        var httpHeaders = response.headers
-        if let contentLength = makeContentLength(from: response.payload),
-           httpHeaders[.contentLength] == nil {
-            httpHeaders[.contentLength] = String(contentLength)
-        } else if let encoding = makeTransferEncoding(from: response.payload) {
-            httpHeaders.addValue(encoding, for: .transferEncoding)
+        // The span can't grow, so this counts every byte written below. It's an upper bound:
+        // each value is counted with a line of its own, though some share one.
+        var capacity = response.version.rawValue.utf8.count + code.utf8.count + response.statusCode.phrase.utf8.count + 6
+        for (header, values) in headers {
+            capacity += (header.rawValue.utf8.count + 4) * max(values.count, 1)
+            capacity += values.reduce(0) { $0 + $1.utf8.count }
         }
 
-        var headers = [String]()
-
-        for header in httpHeaders.storage.keys.sorted(by: { $0.rawValue < $1.rawValue }) {
-            let values = httpHeaders.storage[header]!
-            if HTTPHeaders.canCombineValues(for: header) {
-                let joinedValues = values.joined(separator: ", ")
-                headers.append("\(header.rawValue): \(joinedValues)")
-            } else {
-                headers.append(
-                    contentsOf: values.map { "\(header.rawValue): \($0)" }
-                )
+        bytes.append(addingCapacityIfAvailable: capacity + body.count) { span in
+            span.append(response.version.rawValue)
+            span.append(.space)
+            span.append(code)
+            span.append(.space)
+            span.append(response.statusCode.phrase)
+            span.appendLineEnd()
+            for (header, values) in headers {
+                if HTTPHeaders.canCombineValues(for: header) {
+                    // RFC 9110 §5.3: the values of a field that is a list share a line, separated by commas
+                    span.append(header.rawValue)
+                    span.append(.colon)
+                    span.append(.space)
+                    for (index, value) in values.enumerated() {
+                        if index > 0 {
+                            span.append(.comma)
+                            span.append(.space)
+                        }
+                        span.append(value)
+                    }
+                    span.appendLineEnd()
+                } else {
+                    for value in values {
+                        span.append(header.rawValue)
+                        span.append(.colon)
+                        span.append(.space)
+                        span.append(value)
+                        span.appendLineEnd()
+                    }
+                }
             }
+            span.appendLineEnd()
+            span.append(body)
         }
-        return [status] + headers + ["\r\n"]
+    }
+
+    /// The headers of `response`, with the Content-Length or Transfer-Encoding of its body.
+    static func makeHeaders(for response: HTTPResponse) -> HTTPHeaders {
+        var headers = response.headers
+        if let contentLength = makeContentLength(from: response.payload),
+           headers[.contentLength] == nil {
+            headers[.contentLength] = String(contentLength)
+        } else if let encoding = makeTransferEncoding(from: response.payload) {
+            headers.addValue(encoding, for: .transferEncoding)
+        }
+        return headers
     }
 
     static func makeContentLength(from payload: HTTPResponse.Payload) -> Int? {
@@ -78,12 +112,6 @@ struct HTTPEncoder {
         default:
             return nil
         }
-    }
-
-    static func encodeResponseHeader(_ response: HTTPResponse) -> Data {
-        makeHeaderLines(from: response)
-            .joined(separator: "\r\n")
-            .data(using: .utf8)!
     }
 
     static func makeHeaderLines(from request: HTTPRequest) -> [String] {
@@ -126,5 +154,35 @@ struct HTTPEncoder {
             path: comps.percentEncodedPath,
             query: comps.percentEncodedQuery ?? ""
         )
+    }
+}
+
+private extension OutputSpan<UInt8> {
+
+    /// Appends the UTF-8 bytes of `string`.
+    @_lifetime(self: copy self)
+    mutating func append(_ string: String) {
+        var string = string
+        string.withUTF8 { append(UnsafeRawBufferPointer($0)) }
+    }
+
+    @_lifetime(self: copy self)
+    mutating func append(_ data: Data) {
+        data.withUnsafeBytes { append($0) }
+    }
+
+    @_lifetime(self: copy self)
+    mutating func append(_ bytes: UnsafeRawBufferPointer) {
+        withUnsafeMutableBufferPointer { buffer, count in
+            precondition(bytes.count <= buffer.count - count, "OutputSpan capacity overflow")
+            UnsafeMutableRawBufferPointer(UnsafeMutableBufferPointer(rebasing: buffer[count...])).copyMemory(from: bytes)
+            count += bytes.count
+        }
+    }
+
+    @_lifetime(self: copy self)
+    mutating func appendLineEnd() {
+        append(.carriageReturn)
+        append(.lineFeed)
     }
 }
