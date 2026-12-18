@@ -87,6 +87,21 @@ struct AsyncSocketTests {
     }
 
     @Test
+    func socketWriteSpan_WritesNothing_WhenSpanIsEmpty() async throws {
+        let (s1, s2) = try await AsyncSocket.makePair()
+        let bytes = [UInt8]()[...]
+
+        // every byte of an empty span is already sent
+        try await s1.write(bytes.span)
+
+        try await s1.close()
+        await #expect(throws: SocketError.disconnected) {
+            try await s2.read()
+        }
+        try await s2.close()
+    }
+
+    @Test
     func socketWriteSpan_WaitsWhenBufferIsFull() async throws {
         let (s1, s2) = try await AsyncSocket.makePair()
         try s1.socket.setValue(1024, for: .sendBufferSize)

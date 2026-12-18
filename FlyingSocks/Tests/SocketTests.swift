@@ -235,13 +235,18 @@ struct SocketTests {
     }
 
     @Test
-    func socketWriteSpan_WritesNothing_WhenSpanIsEmpty() throws {
+    func socketWriteSpan_Throws_WhenSpanIsEmpty() throws {
         let (s1, s2) = try Socket.makeNonBlockingPair()
-        let bytes = [UInt8]()[...]
+        let bytes = Array("Fish".utf8)[...]
 
-        let sent = try s1.write(bytes.span)
-
-        #expect(sent == 0)
+        // an empty span of storage that has bytes, and one that has no storage
+        #expect(throws: SocketError.failed(type: "Write", errno: EINVAL, message: "No bytes to write")) {
+            let empty = bytes.prefix(0)
+            _ = try s1.write(empty.span)
+        }
+        #expect(throws: SocketError.failed(type: "Write", errno: EINVAL, message: "No bytes to write")) {
+            _ = try s1.write(Span())
+        }
         #expect(throws: SocketError.blocked) {
             try s2.read()
         }
