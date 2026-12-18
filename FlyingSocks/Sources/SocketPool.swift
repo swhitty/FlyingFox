@@ -134,13 +134,20 @@ public final actor SocketPool<Queue: EventQueue>: AsyncSocketPool {
         }
     }
 
-    public func closeSocket(_ socket: Socket) async throws {
-        for id in waiting.continuationIDs(for: socket.file) {
-            resumeContinuation(id: id, with: .failure(SocketError.disconnected), for: socket.file)
-        }
-        // the descriptor may be reused by another socket as soon as it is closed
-        removed.remove(socket.file)
+    public nonisolated func closeSocket(_ socket: Socket) async throws {
+        await forgetSocket(socket.file)
+        // Closed after leaving the pool, which may have just handed the socket to its queue to
+        // wait on. WSAPoll fails when it starts with no valid socket, ending the pool.
         try socket.close()
+    }
+
+    // Wakes the tasks waiting for a socket that is about to be closed. Its descriptor may then
+    // be reused by another socket, so it is no longer remembered as removed.
+    private func forgetSocket(_ socket: Socket.FileDescriptor) {
+        for id in waiting.continuationIDs(for: socket) {
+            resumeContinuation(id: id, with: .failure(SocketError.disconnected), for: socket)
+        }
+        removed.remove(socket)
     }
 
     // Sockets removed from the pool. Nothing can wait for one until it has been closed, or
