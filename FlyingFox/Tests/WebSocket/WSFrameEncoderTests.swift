@@ -430,7 +430,8 @@ struct WSFrameEncoderTests {
         }
     }
 
-    @Test
+    // the server can accept the connection and then never answer
+    @Test(.deadline(in: .seconds(20)))
     func webSocketConnectionToVI() async throws {
         let addr = try Socket.makeAddressINET(fromIP4: "192.236.209.31", port: 80)
         let socket = try await AsyncSocket.connected(to: addr)
