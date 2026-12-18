@@ -87,14 +87,33 @@ struct SocketTests {
 
     @Test
     func socketEvents() {
-        let events: Set<Socket.Event> = [.read, .write]
+        #expect("\(Socket.Events.read)" == "[read]")
+        #expect("\(Socket.Events.write)" == "[write]")
+        #expect("\([.read, .write] as Socket.Events)" == "[read, write]")
+        #expect("\([] as Socket.Events)" == "[]")
+    }
 
-        #expect(
-            "\(events)".contains("read")
-        )
-        #expect(
-            "\(events)".contains("write")
-        )
+    @Test
+    func socketEvents_AreAnOptionSet() {
+        let events: Socket.Events = [.read, .write]
+
+        #expect(Socket.Events.read.union(.write) == events)
+        #expect(events.contains(.read))
+        #expect(events.contains(.write))
+        #expect(events.subtracting(.read) == .write)
+        #expect(events.subtracting(events).isEmpty)
+        #expect(!Socket.Events.read.contains(.write))
+        #expect(Socket.Events.read.isDisjoint(with: .write))
+        #expect(Set([Socket.Events.read, .write, .read]).count == 2)
+    }
+
+    @Test
+    func socketEvents_Connection() {
+        #if canImport(CSystemLinux)
+        #expect(Socket.Events.connection == .read)
+        #else
+        #expect(Socket.Events.connection == [.read, .write])
+        #endif
     }
 
     @Test

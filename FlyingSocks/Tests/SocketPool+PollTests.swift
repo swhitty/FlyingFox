@@ -113,6 +113,20 @@ struct PollTests {
     }
 
     @Test
+    func events_RoundTripThroughPollFD() {
+        for events: Socket.Events in [.read, .write, [.read, .write]] {
+            var poll = Poll.Entry(file: .init(rawValue: 40), events: events).pollfd
+            poll.revents = poll.events
+
+            #expect(
+                EventNotification.make(from: poll) == .init(file: .init(rawValue: 40), events: events, errors: [])
+            )
+        }
+
+        #expect(Poll.Entry(file: .init(rawValue: 40), events: []).pollfd.events == 0)
+    }
+
+    @Test
     func readResult_CreatesNotification() {
         #expect(
             EventNotification.make(from: pollfd.make(
@@ -222,6 +236,22 @@ struct PollTests {
 
         #expect(
             try await queue.getEvents() == [.init(file: s2.file, events: [.read], errors: [])]
+        )
+    }
+
+    @Test
+    func getEvents_ReturnsReadAndWriteEvents() async throws {
+        var queue = Poll.make()
+
+        let (s1, s2) = try Socket.makeNonBlockingPair()
+
+        let data = Data([10, 20])
+        _ = try s1.write(data, from: data.startIndex)
+
+        try queue.addEvents([.read, .write], for: s2.file)
+
+        #expect(
+            try await queue.getEvents() == [.init(file: s2.file, events: [.read, .write], errors: [])]
         )
     }
 

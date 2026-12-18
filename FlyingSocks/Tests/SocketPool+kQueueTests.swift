@@ -113,10 +113,10 @@ struct kQueueTests {
 
     @Test
     func addingEventToInvalidDescriptor_ThrowsError() throws {
-        let queue = try kQueue.make()
+        var queue = try kQueue.make()
 
         #expect(throws: SocketError.self) {
-            try queue.addEvent(.read, for: .validMock)
+            try queue.addEvents(.read, for: .validMock)
         }
     }
 
@@ -137,30 +137,43 @@ struct kQueueTests {
     }
 
     @Test
-    func removingEventToInvalidDescriptor_ThrowsError() throws {
-        let queue = try kQueue.make()
+    func removingEventFromClosedSocket_ThrowsError_AndForgetsEvent() throws {
+        var queue = try kQueue.make()
+        let (s1, _) = try Socket.makeNonBlockingPair()
+        try queue.addEvents(.read, for: s1.file)
+        try s1.close()
 
         #expect(throws: SocketError.self) {
-            try queue.removeEvent(.read, for: .validMock)
+            try queue.removeEvents(.read, for: s1.file)
         }
+        #expect(queue.existing[s1.file] == nil)
+    }
+
+    @Test
+    func removingOneEvent_KeepsTheOther() throws {
+        var queue = try kQueue.make()
+        let (s1, _) = try Socket.makeNonBlockingPair()
+
+        try queue.addEvents([.read, .write], for: s1.file)
+        #expect(queue.existing[s1.file] == [.read, .write])
+
+        try queue.removeEvents(.write, for: s1.file)
+        #expect(queue.existing[s1.file] == .read)
+
+        try queue.removeEvents([.read, .write], for: s1.file)
+        #expect(queue.existing[s1.file] == nil)
     }
 
     @Test
     func filterEvents() {
         #expect(
-            Socket.Event.read.kqueueFilter == Int16(EVFILT_READ)
+            Socket.Events.make(from: Int16(EVFILT_READ)) == .read
         )
         #expect(
-            Socket.Event.write.kqueueFilter == Int16(EVFILT_WRITE)
+            Socket.Events.make(from: Int16(EVFILT_WRITE)) == .write
         )
         #expect(
-            Socket.Event.make(from: Int16(EVFILT_READ)) == .read
-        )
-        #expect(
-            Socket.Event.make(from: Int16(EVFILT_WRITE)) == .write
-        )
-        #expect(
-            Socket.Event.make(from: 10100) == nil
+            Socket.Events.make(from: 10100) == nil
         )
     }
 
@@ -261,6 +274,25 @@ struct kQueueTests {
 
         #expect(
             try await queue.getEvents() == [.init(file: s2.file, events: [.read], errors: [])]
+        )
+    }
+
+    @Test
+    func queueReturnsReadAndWriteEvents() async throws {
+        var queue = try kQueue.make()
+
+        let (s1, s2) = try Socket.makeNonBlockingPair()
+
+        let data = Data([10, 20])
+        _ = try s1.write(data, from: data.startIndex)
+
+        try queue.addEvents([.read, .write], for: s2.file)
+
+        // one notification per filter
+        let notifications = try await queue.getEvents()
+        #expect(notifications.allSatisfy { $0.file == s2.file })
+        #expect(
+            notifications.reduce(Socket.Events()) { $0.union($1.events) } == [.read, .write]
         )
     }
 

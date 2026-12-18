@@ -526,33 +526,37 @@ public extension Socket {
 
 public extension Socket {
 
-    enum Event: Sendable {
-        case read
-        case write
-    }
+    struct Events: OptionSet, Hashable, Sendable {
+        public var rawValue: UInt8
 
-    typealias Events = Set<Event>
-}
-
-extension Socket.Event: CustomStringConvertible {
-    public var description: String {
-        switch self {
-        case .read:
-            return "read"
-        case .write:
-            return "write"
+        public init(rawValue: UInt8) {
+            self.rawValue = rawValue
         }
+
+        public static let read = Events(rawValue: 1 << 0)
+        public static let write = Events(rawValue: 1 << 1)
+        #if canImport(CSystemLinux)
+        public static let connection: Events = [.read]
+        #else
+        public static let connection: Events = [.read, .write]
+        #endif
     }
+
+    @available(*, deprecated, renamed: "Events")
+    typealias Event = Events
 }
 
-public extension Socket.Events {
-    static let read: Self = [.read]
-    static let write: Self = [.write]
-    #if canImport(CSystemLinux)
-    static let connection: Self = [.read]
-    #else
-    static let connection: Self = [.read, .write]
-    #endif
+extension Socket.Events: CustomStringConvertible {
+    public var description: String {
+        var names = [String]()
+        if contains(.read) {
+            names.append("read")
+        }
+        if contains(.write) {
+            names.append("write")
+        }
+        return "[\(names.joined(separator: ", "))]"
+    }
 }
 
 public protocol SocketOption {

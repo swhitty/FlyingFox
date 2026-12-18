@@ -194,20 +194,16 @@ private struct POLLEvents: OptionSet, Hashable {
     }
 }
 
-private extension Socket.Event {
-    var pollEvents: POLLEvents {
-        switch self {
-        case .read:
-            return .read
-        case .write:
-            return .write
-        }
-    }
-}
-
 private extension Socket.Events {
     var pollEvents: POLLEvents {
-        reduce(POLLEvents()) { [$0, $1.pollEvents] }
+        var events = POLLEvents()
+        if contains(.read) {
+            events.insert(.read)
+        }
+        if contains(.write) {
+            events.insert(.write)
+        }
+        return events
     }
 
     init(_ events: POLLEvents) {
