@@ -130,6 +130,47 @@ struct ePollTests {
         }
     }
 
+    @Test
+    func addingAndRemovingEvents() throws {
+        var queue = try ePoll.make()
+        defer { try? queue.close() }
+        let (s1, _) = try Socket.makeNonBlockingPair()
+
+        try queue.addEvents(.read, for: s1.file)
+        #expect(queue.existing[s1.file] == .read)
+
+        try queue.addEvents(.write, for: s1.file)
+        #expect(queue.existing[s1.file] == [.read, .write])
+
+        try queue.removeEvents(.write, for: s1.file)
+        #expect(queue.existing[s1.file] == .read)
+
+        try queue.removeEvents([.read, .write], for: s1.file)
+        #expect(queue.existing[s1.file] == nil)
+    }
+
+    @Test(arguments: [ePoll.TriggerMode.edge, .level])
+    func queueReturnsReadAndWriteEvents(triggering: ePoll.TriggerMode) async throws {
+        var queue = ePoll(triggering: triggering, maxEvents: 20)
+        try queue.open()
+        defer { try? queue.close() }
+
+        let (s1, s2) = try Socket.makeNonBlockingPair()
+
+        let data = Data([10, 20])
+        _ = try s1.write(data, from: data.startIndex)
+
+        try queue.addEvents([.read, .write], for: s2.file)
+        #expect(
+            try await queue.getEvents() == [.init(file: s2.file, events: [.read, .write], errors: [])]
+        )
+
+        try queue.removeEvents(.read, for: s2.file)
+        #expect(
+            try await queue.getEvents() == [.init(file: s2.file, events: .write, errors: [])]
+        )
+    }
+
     static func countEventDescriptors() throws -> Int {
         let fm = FileManager.default
         return try fm.contentsOfDirectory(atPath: "/proc/self/fd").filter {

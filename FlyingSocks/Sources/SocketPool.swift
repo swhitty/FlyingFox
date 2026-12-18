@@ -277,7 +277,7 @@ public final actor SocketPool<Queue: EventQueue>: AsyncSocketPool {
             let remaining = entries.values.reduce(Socket.Events()) {
                 $0.union($1.events)
             }
-            return events.filter { !remaining.contains($0) }
+            return events.subtracting(remaining)
         }
 
         func continuationIDs(for socket: Socket.FileDescriptor) -> [Continuation.ID] {

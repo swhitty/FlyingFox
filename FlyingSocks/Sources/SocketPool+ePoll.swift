@@ -133,11 +133,8 @@ public struct ePoll: EventQueue {
     }
 
     public mutating func removeEvents(_ events: Socket.Events, for socket: Socket.FileDescriptor) throws {
-        var socketEvents = existing[socket] ?? []
-        for evt in events {
-            socketEvents.remove(evt)
-        }
-        try setEvents(socketEvents, for: socket)
+        let socketEvents = existing[socket] ?? []
+        try setEvents(socketEvents.subtracting(events), for: socket)
     }
 
     mutating func setEvents(
@@ -298,7 +295,13 @@ private struct EPOLLEvents: OptionSet, Hashable {
 private extension Socket.Events {
 
     func epollEvents(triggerMode: ePoll.TriggerMode) -> EPOLLEvents {
-        var events = reduce(EPOLLEvents()) { [$0, $1.epollEvent] }
+        var events = EPOLLEvents()
+        if contains(.read) {
+            events.insert(.read)
+        }
+        if contains(.write) {
+            events.insert(.write)
+        }
         if triggerMode == .edge {
             events.insert(.edgeTriggered)
         }
@@ -314,17 +317,6 @@ private extension Socket.Events {
             events.insert(.write)
         }
         return events
-    }
-}
-
-private extension Socket.Event {
-    var epollEvent: EPOLLEvents {
-        switch self {
-        case .read:
-            return .read
-        case .write:
-            return .write
-        }
     }
 }
 

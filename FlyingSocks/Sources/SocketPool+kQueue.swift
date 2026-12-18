@@ -97,54 +97,58 @@ public struct kQueue: EventQueue {
     }
 
     public mutating func addEvents(_ events: Socket.Events, for socket: Socket.FileDescriptor) throws {
-        for event in events {
-            // Add the event even when it is recorded as added: EV_ADD of a filter the kqueue
-            // has just updates it, but a descriptor closed while registered has left the
-            // kqueue, and skipping the add would leave a socket since given the descriptor
-            // never woken.
-            try addEvent(event, for: socket)
-            var socketEvents = existing[socket] ?? []
-            socketEvents.insert(event)
-            existing[socket] = socketEvents
+        if events.contains(.read) {
+            try addEvent(.read, filter: EVFILT_READ, for: socket)
+        }
+        if events.contains(.write) {
+            try addEvent(.write, filter: EVFILT_WRITE, for: socket)
         }
     }
 
-    func addEvent(_ event: Socket.Event, for socket: Socket.FileDescriptor) throws {
-        var event = Darwin.kevent(
+    private mutating func addEvent(_ event: Socket.Events, filter: Int32, for socket: Socket.FileDescriptor) throws {
+        // Add the event even when it is recorded as added: EV_ADD of a filter the kqueue
+        // has just updates it, but a descriptor closed while registered has left the
+        // kqueue, and skipping the add would leave a socket since given the descriptor
+        // never woken.
+        var change = Darwin.kevent(
             ident: UInt(socket.rawValue),
-            filter: event.kqueueFilter,
+            filter: Int16(filter),
             flags: UInt16(EV_ADD | EV_ENABLE),
             fflags: 0,
             data: 0,
             udata: nil
         )
-        guard kevent(file.rawValue, &event, 1, nil, 0, nil) != -1 else {
+        guard kevent(file.rawValue, &change, 1, nil, 0, nil) != -1 else {
             throw SocketError.makeFailed("kqueue add kevent")
         }
+        existing[socket, default: []].insert(event)
     }
 
     public mutating func removeEvents(_ events: Socket.Events, for socket: Socket.FileDescriptor) throws {
-        for event in events {
-            guard var entries = existing[socket], entries.contains(event) else { continue }
-            // Forget the event before removing it: a socket closed while registered has left
-            // the kqueue already, so the removal fails, and remembering the event would stop
-            // it being added for a socket later given the same descriptor.
-            entries.remove(event)
-            existing[socket] = entries.isEmpty ? nil : entries
-            try removeEvent(event, for: socket)
+        if events.contains(.read) {
+            try removeEvent(.read, filter: EVFILT_READ, for: socket)
+        }
+        if events.contains(.write) {
+            try removeEvent(.write, filter: EVFILT_WRITE, for: socket)
         }
     }
 
-    func removeEvent(_ event: Socket.Event, for socket: Socket.FileDescriptor) throws {
-        var event = Darwin.kevent(
+    private mutating func removeEvent(_ event: Socket.Events, filter: Int32, for socket: Socket.FileDescriptor) throws {
+        guard let recorded = existing[socket], recorded.contains(event) else { return }
+        // Forget the event before removing it: a socket closed while registered has left
+        // the kqueue already, so the removal fails, and remembering the event would stop
+        // it being added for a socket later given the same descriptor.
+        let remaining = recorded.subtracting(event)
+        existing[socket] = remaining.isEmpty ? nil : remaining
+        var change = Darwin.kevent(
             ident: UInt(socket.rawValue),
-            filter: event.kqueueFilter,
+            filter: Int16(filter),
             flags: UInt16(EV_DELETE | EV_DISABLE),
             fflags: 0,
             data: 0,
             udata: nil
         )
-        guard kevent(file.rawValue, &event, 1, nil, 0, nil) != -1 else {
+        guard kevent(file.rawValue, &change, 1, nil, 0, nil) != -1 else {
             throw SocketError.makeFailed("kqueue remove kevent")
         }
     }
@@ -225,16 +229,16 @@ extension kevent {
 extension EventNotification {
 
     static func make(from event: kevent) -> Self? {
-        guard let filter = Socket.Event.make(from: event.filter) else {
+        guard let events = Socket.Events.make(from: event.filter) else {
             return nil
         }
         var notification = EventNotification(
             file: .init(rawValue: Int32(event.ident)),
-            events: [filter],
+            events: events,
             errors: []
         )
 
-        if filter == .read && event.data > 0 {
+        if events == .read && event.data > 0 {
             // ignore read errors until there is no data available
             return notification
         }
@@ -250,13 +254,7 @@ extension EventNotification {
     }
 }
 
-extension Socket.Event {
-    var kqueueFilter: Int16 {
-        switch self {
-        case .read: return Int16(EVFILT_READ)
-        case .write: return Int16(EVFILT_WRITE)
-        }
-    }
+extension Socket.Events {
 
     static func make(from filter: Int16) -> Self? {
         switch Int32(filter) {
