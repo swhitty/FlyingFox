@@ -98,6 +98,8 @@ public final actor SocketPool<Queue: EventQueue>: AsyncSocketPool {
         logger.logInfo("SocketPoll prepare")
         try queue.open()
         state = .ready
+        // a socket removed as the pool last stopped may never have been closed through it
+        removed = []
     }
 
     public func run() async throws {
@@ -125,10 +127,25 @@ public final actor SocketPool<Queue: EventQueue>: AsyncSocketPool {
     }
 
     public func removeSocket(_ socket: Socket) async {
+        // a task that is about to wait for the socket must not be left waiting
+        removed.insert(socket.file)
         for id in waiting.continuationIDs(for: socket.file) {
             resumeContinuation(id: id, with: .failure(SocketError.disconnected), for: socket.file)
         }
     }
+
+    public func closeSocket(_ socket: Socket) async throws {
+        for id in waiting.continuationIDs(for: socket.file) {
+            resumeContinuation(id: id, with: .failure(SocketError.disconnected), for: socket.file)
+        }
+        // the descriptor may be reused by another socket as soon as it is closed
+        removed.remove(socket.file)
+        try socket.close()
+    }
+
+    // Sockets removed from the pool. Nothing can wait for one until it has been closed, or
+    // the pool is prepared again.
+    private var removed = Set<Socket.FileDescriptor>()
 
     private func getNotifications() async throws -> [EventNotification] {
         try Task.checkCancellation()
@@ -216,6 +233,10 @@ public final actor SocketPool<Queue: EventQueue>: AsyncSocketPool {
         for socket: Socket.FileDescriptor,
         events: Socket.Events
     ) {
+        guard !removed.contains(socket) else {
+            continuation.resume(throwing: SocketError.disconnected)
+            return
+        }
         let events = waiting.appendContinuation(continuation, for: socket, events: events)
         do  {
             try queue.addEvents(events, for: socket)

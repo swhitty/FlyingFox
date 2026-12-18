@@ -113,16 +113,12 @@ public final actor HTTPServer {
             runTask = task
             try await task.getValue(cancelling: .whenParentIsCancelled)
         } catch where runTask != nil && state?.task != runTask {
-            // stop() was called. Closing the listening socket can reach the listener before it
-            // suspends on accept(), failing with EBADF instead, and stop(timeout: 0) cancels the
-            // task, but either way the server was disconnected.
+            // stop() was called. stop(timeout: 0) cancels the task, which can end it with
+            // CancellationError instead, but either way the server was disconnected.
             throw SocketError.disconnected
         } catch {
             if !Task.isCancelled {
                 logger.logCritical("server error: \(error.localizedDescription)")
-            }
-            if let state = self.state {
-                try? await state.socket.close()
             }
             throw error
         }
@@ -167,13 +163,18 @@ public final actor HTTPServer {
     public func stop(timeout: TimeInterval = 0) async {
         guard let (socket, task) = state else { return }
         state = nil
-        // closing wakes the accept suspended on the listening socket, ending the server task
-        // once existing connections have completed
-        try? await socket.close()
+        // Removing the listening socket ends the listener's wait for a connection, now or when
+        // it next waits, and the listener then closes the socket. Closing it here could release
+        // its descriptor, for another socket to reuse, while the listener is about to call accept().
+        await config.pool.removeSocket(socket.socket)
         for connection in connections {
             connection.complete()
         }
         try? await task.getValue(cancelling: .afterTimeout(seconds: timeout))
+    }
+
+    private func isListening(on socket: AsyncSocket) -> Bool {
+        state?.socket.socket.file == socket.socket.file
     }
 
     func makeSocketAndListen() throws -> Socket {
@@ -232,7 +233,7 @@ public final actor HTTPServer {
     @available(macOS 14.0, iOS 17.0, tvOS 17.0, watchOS 10.0, *)
     @concurrent private func listenForConnectionsDiscarding(on socket: AsyncSocket) async throws {
         try await withThrowingDiscardingTaskGroup { group in
-            for try await socket in socket.sockets {
+            try await acceptConnections(on: socket) { socket in
                 group.addTask {
                     await self.handleConnection(self.makeConnection(socket: socket))
                 }
@@ -246,13 +247,36 @@ public final actor HTTPServer {
     @available(tvOS, deprecated: 17.0, renamed: "listenForConnectionsDiscarding(on:)")
     @concurrent private func listenForConnectionsFallback(on socket: AsyncSocket) async throws {
         try await withThrowingTaskGroup(of: Void.self) { group in
-            for try await socket in socket.sockets {
+            try await acceptConnections(on: socket) { socket in
                 group.addTask {
                     await self.handleConnection(self.makeConnection(socket: socket))
                 }
             }
         }
         throw SocketError.disconnected
+    }
+
+    /// Accepts connections until the server stops or the task is cancelled, then closes the
+    /// listening socket. Only this task uses the listening socket, so only it can close the
+    /// socket without racing a call to accept().
+    @concurrent private func acceptConnections(
+        on listener: AsyncSocket,
+        connection: (AsyncSocket) -> Void
+    ) async throws {
+        let result: Result<Void, any Error>
+        do {
+            var sockets = listener.sockets.makeAsyncIterator()
+            // accept() only finds the socket removed once no connection is waiting, so a busy
+            // listener checks for itself
+            while await isListening(on: listener), let socket = try await sockets.next() {
+                connection(socket)
+            }
+            result = .success(())
+        } catch {
+            result = .failure(error)
+        }
+        try? await listener.close()
+        try result.get()
     }
 
     private nonisolated func makeConnection(socket: AsyncSocket) -> HTTPConnection {

@@ -200,6 +200,58 @@ struct SocketPoolTests {
     }
 
     @Test
+    func removeSocket_FailsLaterWaits_UntilSocketIsClosed() async throws {
+        let pool = SocketPool.make()
+        try await pool.prepare()
+        let task = Task { try await pool.run() }
+        defer { task.cancel() }
+
+        // nothing is waiting for the socket, as when its task is about to wait
+        let socket = try Socket(domain: AF_UNIX, type: .stream)
+        await pool.removeSocket(socket)
+
+        await #expect(throws: SocketError.disconnected) {
+            try await pool.suspendSocket(socket, untilReadyFor: .read)
+        }
+        await #expect(throws: SocketError.disconnected) {
+            try await pool.suspendSocket(socket, untilReadyFor: .write)
+        }
+
+        // closing the socket forgets it, as its descriptor may be reused by another socket
+        try await pool.closeSocket(socket)
+        let suspension = Task {
+            try await pool.suspendSocket(socket, untilReadyFor: .read)
+        }
+        try await pool.waitUntilSuspended(socket)
+        suspension.cancel()
+    }
+
+    @Test
+    func prepare_ForgetsRemovedSockets() async throws {
+        let pool = SocketPool.make()
+        try await pool.prepare()
+        let task = Task { try await pool.run() }
+
+        let socket = try Socket(domain: AF_UNIX, type: .stream)
+        defer { try? socket.close() }
+        await pool.removeSocket(socket)
+        await #expect(throws: SocketError.disconnected) {
+            try await pool.suspendSocket(socket, untilReadyFor: .read)
+        }
+
+        // the pool stops before the socket is closed through it
+        task.cancel()
+        _ = try? await task.value
+
+        try await pool.prepare()
+        let suspension = Task {
+            try await pool.suspendSocket(socket, untilReadyFor: .read)
+        }
+        try await pool.waitUntilSuspended(socket)
+        suspension.cancel()
+    }
+
+    @Test
     func removeSocket_ResumesSuspendedSocket_WithDisconnected() async throws {
         let pool = SocketPool.make()
         try await pool.prepare()
