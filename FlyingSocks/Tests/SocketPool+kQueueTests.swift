@@ -297,6 +297,39 @@ struct kQueueTests {
     }
 
     @Test
+    func oneShotQueue_NotifiesOnce_UntilEventsAreAddedAgain() async throws {
+        var queue = kQueue(maxEvents: 20, isOneShot: true)
+        try queue.open()
+        defer { try? queue.close() }
+        #expect(queue.isOneShot)
+        #expect(!kQueue(maxEvents: 20).isOneShot)
+
+        let (s1, s2) = try Socket.makeNonBlockingPair()
+        let (other1, other2) = try Socket.makeNonBlockingPair()
+        defer {
+            for socket in [s1, s2, other1, other2] { try? socket.close() }
+        }
+        _ = try s1.write(Data([10]))
+
+        try queue.addEvents(.read, for: s2.file)
+        #expect(
+            try await queue.getEvents() == [.init(file: s2.file, events: .read, errors: [])]
+        )
+
+        // still readable, but not notified again
+        try queue.addEvents(.read, for: other2.file)
+        _ = try other1.write(Data([20]))
+        #expect(
+            try await queue.getEvents() == [.init(file: other2.file, events: .read, errors: [])]
+        )
+
+        try queue.addEvents(.read, for: s2.file)
+        #expect(
+            try await queue.getEvents() == [.init(file: s2.file, events: .read, errors: [])]
+        )
+    }
+
+    @Test
     func queueThrowsErrorIfClosed() async throws {
         var queue = try kQueue.make()
         let (s1, _) = try Socket.makeNonBlockingPair()

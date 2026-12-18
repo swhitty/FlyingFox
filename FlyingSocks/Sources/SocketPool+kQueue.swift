@@ -38,7 +38,7 @@ public extension AsyncSocketPool where Self == SocketPool<kQueue> {
     }
 
     private init(maxEvents limit: Int, logger: some Logging = .disabled) {
-        self.init(queue: FlyingSocks.kQueue(maxEvents: limit, logger: logger), logger: logger)
+        self.init(queue: FlyingSocks.kQueue(maxEvents: limit, isOneShot: true, logger: logger), logger: logger)
     }
 }
 
@@ -47,6 +47,7 @@ public struct kQueue: EventQueue {
     private(set) var file: Socket.FileDescriptor
     private(set) var existing: [Socket.FileDescriptor: Socket.Events]
     private(set) var isStopped: Bool
+    public let isOneShot: Bool
     private let eventsLimit: Int
     private let logger: any Logging
 
@@ -54,9 +55,14 @@ public struct kQueue: EventQueue {
     static let wakeIdent: UInt = 0
 
     public init(maxEvents limit: Int, logger: some Logging = .disabled) {
+        self.init(maxEvents: limit, isOneShot: false, logger: logger)
+    }
+
+    init(maxEvents limit: Int, isOneShot: Bool, logger: some Logging = .disabled) {
         self.file = .invalid
         self.existing = [:]
         self.isStopped = false
+        self.isOneShot = isOneShot
         self.eventsLimit = limit
         self.logger = logger
     }
@@ -113,7 +119,8 @@ public struct kQueue: EventQueue {
         var change = Darwin.kevent(
             ident: UInt(socket.rawValue),
             filter: Int16(filter),
-            flags: UInt16(EV_ADD | EV_ENABLE),
+            // EV_DISPATCH disables the event once it is notified, until it is added again
+            flags: UInt16(EV_ADD | EV_ENABLE | (isOneShot ? EV_DISPATCH : 0)),
             fflags: 0,
             data: 0,
             udata: nil
@@ -121,7 +128,10 @@ public struct kQueue: EventQueue {
         guard kevent(file.rawValue, &change, 1, nil, 0, nil) != -1 else {
             throw SocketError.makeFailed("kqueue add kevent")
         }
-        existing[socket, default: []].insert(event)
+        let recorded = existing[socket] ?? []
+        if !recorded.contains(event) {
+            existing[socket] = recorded.union(event)
+        }
     }
 
     public mutating func removeEvents(_ events: Socket.Events, for socket: Socket.FileDescriptor) throws {

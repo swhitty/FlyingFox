@@ -45,7 +45,7 @@ public extension AsyncSocketPool where Self == SocketPool<ePoll> {
     }
 
     private init(triggering: ePoll.TriggerMode, maxEvents limit: Int, logger: some Logging = .disabled) {
-        self.init(queue: FlyingSocks.ePoll(triggering: triggering, maxEvents: limit, logger: logger), logger: logger)
+        self.init(queue: FlyingSocks.ePoll(triggering: triggering, maxEvents: limit, isOneShot: true, logger: logger), logger: logger)
     }
 }
 
@@ -59,15 +59,21 @@ public struct ePoll: EventQueue {
     private(set) var file: Socket.FileDescriptor
     private(set) var canary: Socket.FileDescriptor
     private(set) var isStopped: Bool
+    public let isOneShot: Bool
     private(set) var existing: [Socket.FileDescriptor: Socket.Events]
     private let eventsLimit: Int
     private let triggerMode: TriggerMode
     private let logger: any Logging
 
     public init(triggering: TriggerMode = .edge, maxEvents limit: Int, logger: some Logging = .disabled) {
+        self.init(triggering: triggering, maxEvents: limit, isOneShot: false, logger: logger)
+    }
+
+    init(triggering: TriggerMode, maxEvents limit: Int, isOneShot: Bool, logger: some Logging = .disabled) {
         self.file = .invalid
         self.canary = .invalid
         self.isStopped = false
+        self.isOneShot = isOneShot
         self.existing = [:]
         self.eventsLimit = limit
         self.triggerMode = triggering
@@ -124,8 +130,8 @@ public struct ePoll: EventQueue {
     }
 
     public mutating func addEvents(_ events: Socket.Events, for socket: Socket.FileDescriptor) throws {
-        var socketEvents = existing[socket] ?? []
-        socketEvents.formUnion(events)
+        // a one-shot notification has disarmed the socket, so only `events` are still wanted
+        let socketEvents = isOneShot ? events : events.union(existing[socket] ?? [])
         // Tell the kernel even when the events are recorded as registered: a descriptor
         // closed while registered has left the epoll set, and a socket since given the
         // descriptor would otherwise never be registered.
@@ -142,33 +148,41 @@ public struct ePoll: EventQueue {
         for socket: Socket.FileDescriptor,
         evenIfRecorded: Bool = false
     ) throws {
-        guard evenIfRecorded || existing[socket] != events else { return }
+        let recorded = existing[socket] ?? []
+        guard evenIfRecorded || recorded != events else { return }
         var event = CSystemLinux.epoll_event()
-        event.events = events.epollEvents(triggerMode: triggerMode).rawValue
+        var options = events.epollEvents(triggerMode: triggerMode)
+        if isOneShot {
+            // disarms the socket once it is notified, until its events are added again
+            options.insert(.oneShot)
+        }
+        event.events = options.rawValue
         event.data.fd = socket.rawValue
 
-        let recorded = existing[socket] != nil
         // Record the change before making it. If it fails because the descriptor was closed
         // while registered, the epoll set has dropped it already.
-        existing[socket] = events.isEmpty ? nil : events
+        if recorded != events {
+            existing[socket] = events.isEmpty ? nil : events
+        }
+        let isRegistered = !recorded.isEmpty
 
         if events.isEmpty {
-            guard recorded else { return }
+            guard isRegistered else { return }
             guard epoll_ctl(file.rawValue, EPOLL_CTL_DEL, socket.rawValue, &event) != -1 else {
                 throw SocketError.makeFailed("epoll_ctl EPOLL_CTL_DEL")
             }
-        } else if epoll_ctl(file.rawValue, recorded ? EPOLL_CTL_MOD : EPOLL_CTL_ADD, socket.rawValue, &event) == -1 {
+        } else if epoll_ctl(file.rawValue, isRegistered ? EPOLL_CTL_MOD : EPOLL_CTL_ADD, socket.rawValue, &event) == -1 {
             // The epoll set can disagree with the record once a descriptor closed while
             // registered is reused: modifying it then fails with ENOENT, adding with EEXIST.
             var retry: Int32?
-            if recorded, errno == ENOENT {
+            if isRegistered, errno == ENOENT {
                 retry = EPOLL_CTL_ADD
-            } else if !recorded, errno == EEXIST {
+            } else if !isRegistered, errno == EEXIST {
                 retry = EPOLL_CTL_MOD
             }
             guard let retry, epoll_ctl(file.rawValue, retry, socket.rawValue, &event) != -1 else {
                 existing[socket] = nil
-                throw SocketError.makeFailed(recorded ? "epoll_ctl EPOLL_CTL_MOD" : "epoll_ctl EPOLL_CTL_ADD")
+                throw SocketError.makeFailed(isRegistered ? "epoll_ctl EPOLL_CTL_MOD" : "epoll_ctl EPOLL_CTL_ADD")
             }
         }
     }
@@ -195,7 +209,8 @@ public struct ePoll: EventQueue {
 
     func makeNotification(from event: epoll_event) throws -> EventNotification {
         var notification = EventNotification.make(from: event)
-        if notification.events.isEmpty, let existing = existing[notification.file] {
+        // the pool's copy of a one-shot queue doesn't know the latest events
+        if !isOneShot, notification.events.isEmpty, let existing = existing[notification.file] {
             notification.events = existing
         }
 
@@ -280,6 +295,7 @@ private struct EPOLLEvents: OptionSet, Hashable {
     static let err = EPOLLEvents(rawValue: UInt32(EPOLLERR))
     static let pri = EPOLLEvents(rawValue: UInt32(EPOLLPRI))
     static let edgeTriggered = EPOLLEvents(rawValue: UInt32(EPOLLET))
+    static let oneShot = EPOLLEvents(rawValue: UInt32(EPOLLONESHOT))
 #else
     static let read = EPOLLEvents(rawValue: EPOLLIN.rawValue)
     static let write = EPOLLEvents(rawValue: EPOLLOUT.rawValue)
@@ -288,6 +304,7 @@ private struct EPOLLEvents: OptionSet, Hashable {
     static let err = EPOLLEvents(rawValue: EPOLLERR.rawValue)
     static let pri = EPOLLEvents(rawValue: EPOLLPRI.rawValue)
     static let edgeTriggered = EPOLLEvents(rawValue: EPOLLET.rawValue)
+    static let oneShot = EPOLLEvents(rawValue: EPOLLONESHOT.rawValue)
 #endif
 
 }

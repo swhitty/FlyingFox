@@ -39,8 +39,6 @@ import Synchronization
 struct SocketPoolTests {
 
     typealias Continuation = IdentifiableContinuation<Void, any Swift.Error>
-    typealias Waiting = SocketPool<MockEventQueue>.Waiting
-
 #if canImport(Darwin)
     @Test
     func kqueuePool() {
@@ -67,10 +65,10 @@ struct SocketPoolTests {
     func queuePrepare() async throws {
         let pool = SocketPool.make()
 
-        #expect(await pool.state == nil)
+        #expect(pool.state == nil)
 
         try await pool.prepare()
-        #expect(await pool.state == .ready)
+        #expect(pool.state == .ready)
     }
 
     @Test
@@ -142,17 +140,18 @@ struct SocketPoolTests {
         defer { task.cancel() }
 
         let socket = try Socket(domain: AF_UNIX, type: .stream)
+        defer { try? socket.close() }
         let suspension = Task {
             try await pool.suspendSocket(socket, untilReadyFor: .read)
         }
-        defer { suspension.cancel() }
+        try await pool.waitUntilSuspended(socket)
 
-        await pool.queue.sendResult(returning: [
+        pool.queue.sendResult(returning: [
             .init(file: socket.file, events: .read, errors: [])
         ])
 
         await #expect(throws: Never.self) {
-            try await pool.suspendSocket(socket, untilReadyFor: .read)
+            try await suspension.value
         }
     }
 
@@ -164,18 +163,100 @@ struct SocketPoolTests {
         defer { task.cancel() }
 
         let socket = try Socket(domain: AF_UNIX, type: .stream)
+        defer { try? socket.close() }
         let suspension = Task {
             try await pool.suspendSocket(socket, untilReadyFor: .read)
         }
-        defer { suspension.cancel() }
+        try await pool.waitUntilSuspended(socket)
 
-        await pool.queue.sendResult(returning: [
+        pool.queue.sendResult(returning: [
             .init(file: socket.file, events: .read, errors: [.endOfFile])
         ])
 
         await #expect(throws: SocketError.disconnected) {
+            try await suspension.value
+        }
+    }
+
+    @Test
+    func secondReader_ThrowsError_LeavingTheFirstSuspended() async throws {
+        let pool = SocketPool.make()
+        try await pool.prepare()
+        let task = Task { try await pool.run() }
+        defer { task.cancel() }
+
+        let socket = try Socket(domain: AF_UNIX, type: .stream)
+        defer { try? socket.close() }
+        let first = Task { try await pool.suspendSocket(socket, untilReadyFor: .read) }
+        try await pool.waitUntilSuspended(socket)
+
+        await #expect(throws: (any Error).self) {
             try await pool.suspendSocket(socket, untilReadyFor: .read)
         }
+        await #expect(throws: (any Error).self) {
+            try await pool.suspendSocket(socket, untilReadyFor: [.read, .write])
+        }
+
+        // a second reader that is cancelled must not cancel the first
+        let cancelled = Task { try await pool.suspendSocket(socket, untilReadyFor: .read) }
+        cancelled.cancel()
+        _ = try? await cancelled.value
+
+        #expect(pool.isSuspended(socket))
+        pool.queue.sendResult(returning: [
+            .init(file: socket.file, events: .read, errors: [])
+        ])
+        await #expect(throws: Never.self) {
+            try await first.value
+        }
+    }
+
+    @Test
+    func cancelledWait_IsRemoved() async throws {
+        let pool = SocketPool.make()
+        try await pool.prepare()
+        let task = Task { try await pool.run() }
+        defer { task.cancel() }
+
+        let socket = try Socket(domain: AF_UNIX, type: .stream)
+        defer { try? socket.close() }
+        let first = Task { try await pool.suspendSocket(socket, untilReadyFor: .read) }
+        try await pool.waitUntilSuspended(socket)
+
+        first.cancel()
+        await #expect(throws: CancellationError.self) {
+            try await first.value
+        }
+        #expect(!pool.isSuspended(socket))
+
+        // nothing is left waiting to refuse another reader
+        let second = Task { try await pool.suspendSocket(socket, untilReadyFor: .read) }
+        try await pool.waitUntilSuspended(socket)
+        pool.queue.sendResult(returning: [
+            .init(file: socket.file, events: .read, errors: [])
+        ])
+        await #expect(throws: Never.self) {
+            try await second.value
+        }
+    }
+
+    @Test
+    func wait_ThrowsCancellationError_WhenAlreadyCancelled() async throws {
+        let pool = SocketPool.make()
+        try await pool.prepare()
+        let task = Task { try await pool.run() }
+        defer { task.cancel() }
+
+        let socket = try Socket(domain: AF_UNIX, type: .stream)
+        defer { try? socket.close() }
+        let wait = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            try await pool.suspendSocket(socket, untilReadyFor: .read)
+        }
+        await #expect(throws: CancellationError.self) {
+            try await wait.value
+        }
+        #expect(!pool.isSuspended(socket))
     }
 
     @Test
@@ -271,6 +352,64 @@ struct SocketPoolTests {
         }
     }
 
+    @Test
+    func removeSocket_ResumesReaderAndWriter() async throws {
+        let pool = SocketPool.make()
+        try await pool.prepare()
+        let task = Task { try await pool.run() }
+        defer { task.cancel() }
+
+        let socket = try Socket(domain: AF_UNIX, type: .stream)
+        defer { try? socket.close() }
+        let reader = Task { try await pool.suspendSocket(socket, untilReadyFor: .read) }
+        try await pool.waitUntilSuspended(socket)
+        let writer = Task { try await pool.suspendSocket(socket, untilReadyFor: .write) }
+        try await pool.waitUntilSuspended(socket, for: [.read, .write])
+
+        await pool.removeSocket(socket)
+
+        for task in [reader, writer] {
+            await #expect(throws: SocketError.disconnected) {
+                try await task.value
+            }
+        }
+        #expect(!pool.isSuspended(socket))
+    }
+
+    @Test
+    func closeSocket_ClosesSocket_ResumingItWithDisconnected() async throws {
+        let pool = SocketPool.make()
+        try await pool.prepare()
+        let task = Task { try await pool.run() }
+        defer { task.cancel() }
+
+        let (socket, peer) = try Socket.makeNonBlockingPair()
+        defer { try? peer.close() }
+        let suspension = Task {
+            try await pool.suspendSocket(socket, untilReadyFor: .read)
+        }
+        try await pool.waitUntilSuspended(socket)
+
+        try await pool.closeSocket(socket)
+
+        await #expect(throws: SocketError.disconnected) {
+            try await suspension.value
+        }
+        // The other end sees the socket close, once no child process of an exit test running
+        // alongside still holds a copy of it.
+        var isClosed = false
+        for _ in 0..<500 where !isClosed {
+            do {
+                _ = try peer.read()
+            } catch SocketError.disconnected {
+                isClosed = true
+            } catch {
+                try await Task.sleep(nanoseconds: 10_000_000)
+            }
+        }
+        #expect(isClosed)
+    }
+
 #if canImport(Darwin) || canImport(CSystemLinux)
     @Test
     func pool_CanBeStoppedAndRestarted_Repeatedly() async throws {
@@ -346,109 +485,233 @@ struct SocketPoolTests {
     }
 
     @Test
-    func reusedDescriptor_IsWoken_WhileTheReplacedSocketIsStillSuspended() async throws {
+    func readerAndWriter_WaitForTheSameSocket() async throws {
         let pool = makeNativePool(maxEvents: 4)
         try await pool.prepare()
         let run = Task { try await pool.run() }
         defer { run.cancel() }
 
-        let (old, oldPeer) = try Socket.makeNonBlockingPair()
-        defer { try? oldPeer.close() }
-        let suspended = Task { try await pool.suspendSocket(old, untilReadyFor: .read) }
-        defer { suspended.cancel() }
-        try await pool.waitUntilSuspended(old)
-
-        // the socket is closed and its descriptor given to another before its suspension
-        // ends; the new socket's own suspension must still register with the queue
-        let (reused, peer) = try Socket.makeNonBlockingPair(replacing: old)
+        let (socket, peer) = try Socket.makeNonBlockingPair()
         defer {
-            try? reused.close()
+            try? socket.close()
             try? peer.close()
         }
+        let reader = Task(timeout: 5) { try await pool.suspendSocket(socket, untilReadyFor: .read) }
+        try await pool.waitUntilSuspended(socket)
+
+        // the socket can be written at once, which must leave the reader waiting
+        let writer = Task(timeout: 5) { try await pool.suspendSocket(socket, untilReadyFor: .write) }
+        await #expect(throws: Never.self) {
+            try await writer.value
+        }
+        #expect(pool.isSuspended(socket))
 
         _ = try peer.write(Data([1]))
-        let woken = Task(timeout: 1) { try await pool.suspendSocket(reused, untilReadyFor: .read) }
         await #expect(throws: Never.self) {
-            try await woken.value
+            try await reader.value
+        }
+        #expect(!pool.isSuspended(socket))
+    }
+
+    @Test
+    func socket_IsWoken_EachTimeItIsSuspended() async throws {
+        // a one-shot queue must be armed again for each suspension
+        let pool = makeNativePool(maxEvents: 4)
+        try await pool.prepare()
+        let run = Task { try await pool.run() }
+        defer { run.cancel() }
+
+        let (socket, peer) = try Socket.makeNonBlockingPair()
+        defer {
+            try? socket.close()
+            try? peer.close()
+        }
+        for byte in UInt8(0)..<10 {
+            let reader = Task(timeout: 5) { try await pool.suspendSocket(socket, untilReadyFor: .read) }
+            try await pool.waitUntilSuspended(socket)
+            _ = try peer.write(Data([byte]))
+            await #expect(throws: Never.self) {
+                try await reader.value
+            }
+            #expect(try socket.read() == byte)
+        }
+    }
+
+    @Test
+    func socket_IsWoken_AfterAnEarlierWaitWasCancelled() async throws {
+        // a cancelled wait leaves its event with a one-shot queue, to be notified to nobody
+        let pool = makeNativePool(maxEvents: 4)
+        try await pool.prepare()
+        let run = Task { try await pool.run() }
+        defer { run.cancel() }
+
+        let (socket, peer) = try Socket.makeNonBlockingPair()
+        defer {
+            try? socket.close()
+            try? peer.close()
+        }
+        let cancelled = Task { try await pool.suspendSocket(socket, untilReadyFor: .read) }
+        try await pool.waitUntilSuspended(socket)
+        cancelled.cancel()
+        _ = try? await cancelled.value
+
+        _ = try peer.write(Data([1]))
+        try await Task.sleep(nanoseconds: 10_000_000)
+
+        let reader = Task(timeout: 5) { try await pool.suspendSocket(socket, untilReadyFor: .read) }
+        await #expect(throws: Never.self) {
+            try await reader.value
+        }
+        #expect(try socket.read() == 1)
+    }
+
+    @Test
+    func closedPeer_WakesReaderAndWriter() async throws {
+        let pool = makeNativePool(maxEvents: 4)
+        try await pool.prepare()
+        let run = Task { try await pool.run() }
+        defer { run.cancel() }
+
+        let (socket, peer) = try Socket.makeNonBlockingPair()
+        defer { try? socket.close() }
+        while (try? socket.write(Data(repeating: 1, count: 4096))) != nil { }
+        let reader = Task(timeout: 5) { try await pool.suspendSocket(socket, untilReadyFor: .read) }
+        try await pool.waitUntilSuspended(socket)
+        let writer = Task(timeout: 5) { try await pool.suspendSocket(socket, untilReadyFor: .write) }
+        try await pool.waitUntilSuspended(socket, for: [.read, .write])
+
+        try peer.close()
+        for task in [reader, writer] {
+            // resumes or throws disconnected, but must not be left until the timeout
+            do {
+                try await task.value
+            } catch {
+                #expect(error as? SocketError == .disconnected)
+            }
         }
     }
 #endif
 
     @Test
-    func waiting_IsEmpty() async {
-        let cn = await Continuation.make()
+    func pollPool_WakesSocket_SuspendedWhileIdle() async throws {
+        let pool: SocketPool<Poll> = .poll()
+        try await pool.prepare()
+        let run = Task { try await pool.run() }
+        defer { run.cancel() }
 
-        var waiting = Waiting()
-        #expect(waiting.isEmpty)
-
-        _ = waiting.appendContinuation(cn, for: .validMock, events: .read)
-        #expect(waiting.isEmpty == false)
-
-        _ = waiting.resumeContinuation(id: cn.id, with: .success(()), for: .validMock)
-        #expect(waiting.isEmpty)
-    }
-
-    @Test
-    func waitingEvents() async {
-        var waiting = Waiting()
-        let cnRead = await Continuation.make()
-        let cnRead1 = await Continuation.make()
-        let cnWrite = await Continuation.make()
-
-        #expect(
-            waiting.appendContinuation(cnRead, for: .validMock, events: .read) == [.read]
-        )
-        #expect(
-            waiting.appendContinuation(cnRead1, for: .validMock, events: .read) == [.read]
-        )
-        #expect(
-            waiting.appendContinuation(cnWrite, for: .validMock, events: .write) == [.read, .write]
-        )
-        #expect(
-            waiting.resumeContinuation(id: .init(), with: .success(()), for: .validMock) == []
-        )
-        #expect(
-            waiting.resumeContinuation(id: cnWrite.id, with: .success(()), for: .validMock) == [.write]
-        )
-        #expect(
-            waiting.resumeContinuation(id: cnRead.id, with: .success(()), for: .validMock) == []
-        )
-        #expect(
-            waiting.resumeContinuation(id: cnRead1.id, with: .success(()), for: .validMock) == [.read]
-        )
-    }
-
-    @Test
-    func waitingContinuations() async {
-        var waiting = Waiting()
-        let cnRead = await Continuation.make()
-        let cnRead1 = await Continuation.make()
-        let cnWrite = await Continuation.make()
+        let (socket, peer) = try Socket.makeNonBlockingPair()
         defer {
-            cnRead.resume()
-            cnRead1.resume()
-            cnWrite.resume()
+            try? socket.close()
+            try? peer.close()
         }
+        for byte in UInt8(0)..<3 {
+            try await Task.sleep(nanoseconds: 30_000_000)
+            let reader = Task(timeout: 5) { try await pool.suspendSocket(socket, untilReadyFor: .read) }
+            try await pool.waitUntilSuspended(socket)
+            _ = try peer.write(Data([byte]))
+            await #expect(throws: Never.self) {
+                try await reader.value
+            }
+            #expect(try socket.read() == byte)
+        }
+        #expect(pool.queue.entries.isEmpty)
+    }
 
-        _ = waiting.appendContinuation(cnRead, for: .validMock, events: .read)
-        _ = waiting.appendContinuation(cnRead1, for: .validMock, events: .read)
-        _ = waiting.appendContinuation(cnWrite, for: .validMock, events: .write)
+    @Test(arguments: [PoolExit.notified, .cancelled, .removed, .closed])
+    func pollPool_RemovesEventsOfReaderAndWriter(when exit: PoolExit) async throws {
+        // `Poll` keeps an entry for each task's events, and one left behind is polled for good
+        let pool: SocketPool<Poll> = .poll(interval: .seconds(0.002))
+        try await pool.prepare()
+        let run = Task { try await pool.run() }
+        defer { run.cancel() }
 
-        #expect(
-            Set(waiting.continuationIDs(for: .validMock, events: .read)) == [cnRead1.id, cnRead.id]
-        )
-        #expect(
-            Set(waiting.continuationIDs(for: .validMock, events: .write)) == [cnWrite.id]
-        )
-        #expect(
-            Set(waiting.continuationIDs(for: .validMock, events: [.read, .write])) == [cnRead1.id, cnRead.id, cnWrite.id]
-        )
-        #expect(
-            Set(waiting.continuationIDs(for: .validMock, events: [])) == []
-        )
-        #expect(
-            Set(waiting.continuationIDs(for: .invalid, events: .connection)) == []
-        )
+        let (socket, peer) = try Socket.makeNonBlockingPair()
+        defer { try? peer.close() }
+        // fill the socket so its writer waits too
+        while (try? socket.write(Data(repeating: 1, count: 4096))) != nil { }
+        let reader = Task { try await pool.suspendSocket(socket, untilReadyFor: .read) }
+        try await pool.waitUntilSuspended(socket)
+        let writer = Task { try await pool.suspendSocket(socket, untilReadyFor: .write) }
+        try await pool.waitUntilSuspended(socket, for: [.read, .write])
+        #expect(pool.queue.entries.count == 2)
+
+        switch exit {
+        case .notified:
+            // readable, and writable once the other end has read
+            _ = try peer.write(Data([1]))
+            while (try? peer.read(atMost: 4096)) != nil { }
+        case .cancelled:
+            reader.cancel()
+            writer.cancel()
+        case .removed:
+            await pool.removeSocket(socket)
+        case .closed:
+            break
+        }
+        // closed once only: another test may be given the descriptor at once
+        try await pool.closeSocket(socket)
+        #expect(await reader.completes(within: 10))
+        #expect(await writer.completes(within: 10))
+        #expect(pool.queue.entries.isEmpty)
+    }
+
+    enum PoolExit {
+        case notified
+        case cancelled
+        case removed
+        case closed
+    }
+
+    @Test
+    func pool_CanBeCancelled_WhileAWaitingTaskIsCancelled() async throws {
+        // Cancelling a task holds its status lock while the pool's cancellation handler runs,
+        // so the pool must not resume that task while holding its own lock.
+        for _ in 0..<200 {
+            let pool = SocketPool.make()
+            try await pool.prepare()
+            let run = Task { try await pool.run() }
+            let (socket, peer) = try Socket.makeNonBlockingPair()
+            let reader = Task { try await pool.suspendSocket(socket, untilReadyFor: .read) }
+            try await pool.waitUntilSuspended(socket)
+
+            let cancelling = Task.detached { run.cancel() }
+            reader.cancel()
+            await cancelling.value
+
+            #expect(await run.completes(within: 10))
+            #expect(await reader.completes(within: 10))
+            try socket.close()
+            try peer.close()
+        }
+    }
+
+    @Test
+    func pollPool_CanBeCancelled_AtAnyTime() async throws {
+        // cancelling while the queue polls must not leave its thread waiting for a socket
+        for delay in UInt64(0)..<60 {
+            let pool: SocketPool<Poll> = .poll(interval: .seconds(0.002))
+            try await pool.prepare()
+            let run = Task { try await pool.run() }
+            let (socket, peer) = try Socket.makeNonBlockingPair()
+            let reader = Task { try await pool.suspendSocket(socket, untilReadyFor: .read) }
+            try await Task.sleep(nanoseconds: delay * 50_000)
+            reader.cancel()
+            run.cancel()
+            #expect(await run.completes(within: 10))
+            #expect(await reader.completes(within: 10))
+            try socket.close()
+            try peer.close()
+        }
+    }
+
+    @Test
+    func pollPool_CanBeCancelled_WhileIdle() async throws {
+        let pool: SocketPool<Poll> = .poll()
+        try await pool.prepare()
+        let run = Task { try await pool.run() }
+        try await Task.sleep(nanoseconds: 30_000_000)
+        run.cancel()
+        #expect(await run.completes(within: 10))
     }
 }
 
@@ -499,6 +762,20 @@ private extension Task where Failure == any Error {
         timer.cancel()
         _ = waiter
         return completed
+    }
+}
+
+private extension SocketPool {
+
+    /// Waits until tasks are suspended waiting for all of `events`.
+    func waitUntilSuspended(_ socket: Socket, for events: Socket.Events, timeout: TimeInterval = 5) async throws {
+        let deadline = Date().addingTimeInterval(timeout)
+        while suspendedEvents(for: socket) != events {
+            guard Date() < deadline else {
+                throw SocketError.makeTaskTimeout(seconds: timeout)
+            }
+            try await Task.sleep(nanoseconds: 1_000_000)
+        }
     }
 }
 
@@ -609,25 +886,6 @@ final class MockEventQueue: EventQueue, Sendable {
 
     private struct InvalidStateError: Error { }
     private struct TimeoutError: Error { }
-}
-
-
-extension IdentifiableContinuation where T: Sendable {
-    static func make() async -> IdentifiableContinuation<T, any Error> {
-        await Host().makeThrowingContinuation()
-    }
-
-    private actor Host {
-        func makeThrowingContinuation() async -> IdentifiableContinuation<T, any Error> {
-            await withCheckedContinuation { outer in
-                Task {
-                    try? await withIdentifiableThrowingContinuation(isolation: self) {
-                        outer.resume(returning: $0)
-                    } onCancel: { _ in }
-                }
-            }
-        }
-    }
 }
 
 extension Socket.FileDescriptor {

@@ -146,14 +146,23 @@ What this means in practice:
 
 ## Socket pools and event queues
 
-`SocketPool` runs `EventQueue.getNotifications()` (a blocking `kevent` or `epoll_wait`) on its own serial `DispatchQueue`, using a copy of the queue struct.
+`SocketPool` is a `final class` that guards its event queue and a `SlotTable` of waiting tasks with one `Mutex`. It runs `EventQueue.getNotifications()` (a blocking `kevent` or `epoll_wait`) on its own serial `DispatchQueue`, using a copy of the queue struct.
 
+- **Never resume a task while holding the pool's lock.** Take its `Slot` out of the table under the lock and resume it once the lock is released. Cancelling a task holds its status lock while the handler in `suspendSocket` waits for the pool's lock, and resuming that task needs its status lock.
+- **Never close a socket while holding the pool's lock.** `closeSocket(_:)` takes the socket's waiters and forgets the socket under the lock, then closes the descriptor. The queue's thread may have just copied the socket to wait on, and `WSAPoll` fails when it starts with no valid socket, which ends the pool.
+- **A socket has one slot to read and one to write.** A second wait for an event that a task is already waiting for throws. A task waiting for both events takes the read slot.
+- **Decide whether a wait may start under the lock that adds it.** `suspendSocket` checks the pool's state, the task's cancellation and the socket's removed mark in the same `withLock` that adds the waiter, so a cancel or `removeSocket(_:)` that came first isn't missed.
+- **A one-shot queue (`isOneShot`) stops notifying an event once it has notified it.** The kqueue and epoll pools are one-shot.
+  - Add a socket's events again for every wait, together with the events other tasks still wait for: epoll disarms the whole socket.
+  - Leave the events of a cancelled wait with the queue. Its notification finds nobody waiting.
+- **For a queue that isn't one-shot, remove each task's events exactly as they were added.** `Poll` keeps an entry for each set of events, and an entry left behind is polled for good.
 - **`stop()`** must wake a pending or in-progress wait without closing anything. `ePoll` writes to an eventfd canary.
 - **`close()`** releases the descriptors, once no wait can still be using them.
 - **Never close a descriptor that another thread may be about to use.** The kernel reuses descriptor numbers at once, so a stale `kevent` or `epoll_wait` call would then act on another queue or socket. This has caused hangs before.
 - **A socket closed while registered leaves kqueue or epoll silently, without an event.** `AsyncSocket.close()` calls the pool's `closeSocket(_:)`, which wakes anything suspended on the socket before it closes the descriptor.
 - **To stop a task that is using a socket, call the pool's `removeSocket(_:)` and let that task close the socket.** The task's wait fails with `SocketError.disconnected`, now or when it next waits. `HTTPServer.stop()` does this for the listening socket.
 - **Close a socket that was removed from a pool with `AsyncSocket.close()` or `closeSocket(_:)`**, not `Socket.close()`. The pool refuses waits for a removed descriptor until one of them closes it, or the pool is prepared again.
+- **In tests, close a descriptor once.** Tests run in parallel in one process, so a second `close()` can close a socket another test was just given.
 
 ## Conventions
 

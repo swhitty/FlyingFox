@@ -171,6 +171,62 @@ struct ePollTests {
         )
     }
 
+    @Test(arguments: [ePoll.TriggerMode.edge, .level])
+    func oneShotQueue_NotifiesOnce_UntilEventsAreAddedAgain(triggering: ePoll.TriggerMode) async throws {
+        var queue = ePoll(triggering: triggering, maxEvents: 20, isOneShot: true)
+        try queue.open()
+        defer { try? queue.close() }
+        #expect(queue.isOneShot)
+        #expect(!ePoll(maxEvents: 20).isOneShot)
+
+        let (s1, s2) = try Socket.makeNonBlockingPair()
+        let (other1, other2) = try Socket.makeNonBlockingPair()
+        defer {
+            for socket in [s1, s2, other1, other2] { try? socket.close() }
+        }
+        _ = try s1.write(Data([10]))
+
+        try queue.addEvents(.read, for: s2.file)
+        #expect(
+            try await queue.getEvents() == [.init(file: s2.file, events: .read, errors: [])]
+        )
+
+        // still readable, but not notified again
+        try queue.addEvents(.read, for: other2.file)
+        _ = try other1.write(Data([20]))
+        #expect(
+            try await queue.getEvents() == [.init(file: other2.file, events: .read, errors: [])]
+        )
+
+        try queue.addEvents(.read, for: s2.file)
+        #expect(
+            try await queue.getEvents() == [.init(file: s2.file, events: .read, errors: [])]
+        )
+    }
+
+    @Test
+    func oneShotQueue_ReplacesEvents_WhenAdded() async throws {
+        // a notification disarms every event of the socket, so adding names all that are wanted
+        var queue = ePoll(triggering: .level, maxEvents: 20, isOneShot: true)
+        try queue.open()
+        defer { try? queue.close() }
+
+        let (s1, s2) = try Socket.makeNonBlockingPair()
+        defer {
+            for socket in [s1, s2] { try? socket.close() }
+        }
+        _ = try s1.write(Data([10]))
+
+        try queue.addEvents([.read, .write], for: s2.file)
+        try queue.addEvents(.write, for: s2.file)
+        #expect(
+            try await queue.getEvents() == [.init(file: s2.file, events: .write, errors: [])]
+        )
+
+        try queue.removeEvents([.read, .write], for: s2.file)
+        #expect(queue.existing[s2.file] == nil)
+    }
+
     static func countEventDescriptors() throws -> Int {
         let fm = FileManager.default
         return try fm.contentsOfDirectory(atPath: "/proc/self/fd").filter {
