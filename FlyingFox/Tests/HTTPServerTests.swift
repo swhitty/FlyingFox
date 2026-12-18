@@ -102,9 +102,18 @@ actor HTTPServerTests {
 
     @Test
     func throwsError_WhenSocketAlreadyListening() async throws {
-        let server = HTTPServer.make(port: 42185)
-        let socket = try await server.makeSocketAndListen()
+        // a port the system picks, so a second run of the suite on the same machine can't take it first
+        let socket = try await HTTPServer.make(port: 0).makeSocketAndListen()
         defer { try! socket.close() }
+        let port: UInt16
+        switch try socket.sockname() {
+        case let .ip4(_, port: taken), let .ip6(_, port: taken):
+            port = taken
+        case .unix:
+            Issue.record("expected a port")
+            return
+        }
+        let server = HTTPServer.make(port: port)
 
         await #expect(throws: SocketError.self) {
             try await server.run()
@@ -796,10 +805,10 @@ actor HTTPServerTests {
 
     @Test
     func server_ListeningAddress_IP6() async throws {
-        let server = HTTPServer.make(address: .inet6(port: 5191))
-        try await startServer(server)
+        let server = HTTPServer.make(address: .inet6(port: 0))
+        let port = try await startServerWithPort(server)
         #expect(
-            await server.listeningAddress == .ip6("::", port: 5191)
+            await server.listeningAddress == .ip6("::", port: port)
         )
     }
 
