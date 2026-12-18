@@ -222,6 +222,77 @@ struct SocketTests {
     #endif
 
     @Test
+    func socketWriteSpan_WritesBytes() throws {
+        let (s1, s2) = try Socket.makeNonBlockingPair()
+        let bytes = Array("Fish & Chips".utf8)[...]
+
+        let sent = try s1.write(bytes.span)
+
+        #expect(sent == 12)
+        #expect(try s2.read(atMost: 100) == Array(bytes))
+        try s1.close()
+        try s2.close()
+    }
+
+    @Test
+    func socketWriteSpan_WritesNothing_WhenSpanIsEmpty() throws {
+        let (s1, s2) = try Socket.makeNonBlockingPair()
+        let bytes = [UInt8]()[...]
+
+        let sent = try s1.write(bytes.span)
+
+        #expect(sent == 0)
+        #expect(throws: SocketError.blocked) {
+            try s2.read()
+        }
+        try s1.close()
+        try s2.close()
+    }
+
+    #if !canImport(WinSDK)
+    @Test
+    func socketWriteSpan_WritesPart_WhenBufferFills() throws {
+        let (s1, s2) = try Socket.makeNonBlockingPair()
+        try s1.setValue(1024, for: .sendBufferSize)
+        let bytes = [UInt8](repeating: 0x01, count: 1_000_000)[...]
+
+        let sent = try s1.write(bytes.span)
+
+        #expect(sent > 0)
+        #expect(sent < bytes.count)
+        #expect(throws: SocketError.blocked) {
+            let remaining = bytes.dropFirst(sent)
+            _ = try s1.write(remaining.span)
+        }
+        try s1.close()
+        try s2.close()
+    }
+    #endif
+
+    @Test
+    func socketWriteSpan_ThrowsDisconnected_WhenSocketIsClosed() throws {
+        // a closed descriptor may already belong to a test running in parallel; an invalid
+        // one fails the same way
+        let socket = Socket(file: .invalid)
+        let bytes = Array("Fish".utf8)[...]
+
+        #expect(throws: SocketError.disconnected) {
+            _ = try socket.write(bytes.span)
+        }
+    }
+
+    @Test
+    func socketWriteSpan_Throws_WhenSocketIsNotConnected() throws {
+        let s1 = try Socket(domain: AF_UNIX, type: .stream)
+        let bytes = Array("Fish".utf8)[...]
+
+        #expect(throws: SocketError.self) {
+            _ = try s1.write(bytes.span)
+        }
+        try s1.close()
+    }
+
+    @Test
     func socketWrite_Throws_WhenSocketIsNotConnected() async throws {
         let s1 = try Socket(domain: AF_UNIX, type: .stream)
         let data = Data(repeating: 0x01, count: 100)

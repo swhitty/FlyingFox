@@ -75,6 +75,61 @@ struct AsyncSocketTests {
     }
 
     @Test
+    func socketWriteSpan_WritesBytes() async throws {
+        let (s1, s2) = try await AsyncSocket.makePair()
+        let bytes = Array("Fish & Chips".utf8)[...]
+
+        try await s1.write(bytes.span)
+
+        #expect(try await s2.readString(length: 12) == "Fish & Chips")
+        try await s1.close()
+        try await s2.close()
+    }
+
+    @Test
+    func socketWriteSpan_WaitsWhenBufferIsFull() async throws {
+        let (s1, s2) = try await AsyncSocket.makePair()
+        try s1.socket.setValue(1024, for: .sendBufferSize)
+        let bytes = (0..<1_000_000).map { UInt8(truncatingIfNeeded: $0) }
+
+        let task = Task {
+            let slice = bytes[...]
+            try await s1.write(slice.span)
+        }
+
+        #expect(try await s2.read(bytes: bytes.count) == bytes)
+        try await task.value
+        try await s1.close()
+        try await s2.close()
+    }
+
+    #if !canImport(WinSDK)
+    @Test
+    func socketWriteSpan_ThrowsDisconnected_WhenSocketIsClosedWhileBlocked() async throws {
+        // the pool resumes a write waiting on a socket that closes with this error
+        let (s1, s2) = try AsyncSocket.makePair(pool: DisconnectedPool())
+        try s1.socket.setValue(1024, for: .sendBufferSize)
+        let bytes = [UInt8](repeating: 0x01, count: 1_000_000)[...]
+
+        await #expect(throws: SocketError.disconnected) {
+            try await s1.write(bytes.span)
+        }
+        try s1.socket.close()
+        try s2.socket.close()
+    }
+    #endif
+
+    @Test
+    func socketWriteSpan_Throws_WhenSocketIsNotConnected() async throws {
+        let s1 = try await AsyncSocket.make()
+        let bytes = Array("Fish".utf8)[...]
+
+        await #expect(throws: SocketError.self) {
+            try await s1.write(bytes.span)
+        }
+    }
+
+    @Test
     func connected_ThrowsError_WhenConnectFails() async throws {
         await #expect(throws: SocketError.self) {
             _ = try await AsyncSocket.connected(

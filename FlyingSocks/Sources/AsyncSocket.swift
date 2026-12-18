@@ -269,6 +269,18 @@ public struct AsyncSocket: Sendable {
         }
     }
 
+    /// Writes every byte of the span, waiting whenever the socket can't accept more.
+    package func write(_ bytes: Span<UInt8>) async throws {
+        var sent = 0
+        while sent < bytes.count {
+            do {
+                sent += try socket.write(bytes.extracting(sent...))
+            } catch SocketError.blocked {
+                try await pool.suspendSocket(socket, untilReadyFor: .write)
+            }
+        }
+    }
+
     public func send(_ data: [UInt8], to address: some SocketAddress) async throws {
         let sent = try await pool.loopUntilReady(for: .write, on: socket) {
             try socket.send(data, to: address)
