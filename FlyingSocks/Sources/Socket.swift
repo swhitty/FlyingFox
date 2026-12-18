@@ -402,6 +402,14 @@ public struct Socket: Sendable, Hashable {
         }
     }
 
+    /// Writes bytes from the start of the span, returning how many the socket accepted.
+    package func write(_ span: Span<UInt8>) throws -> Int {
+        try span.withUnsafeBytes { buffer in
+            guard let start = buffer.baseAddress, buffer.count > 0 else { return 0 }
+            return try write(start, length: buffer.count)
+        }
+    }
+
     private func write(_ pointer: UnsafeRawPointer, length: Int) throws -> Int {
         let sent = Socket.write(file.rawValue, pointer, length)
         guard sent > 0 else {
