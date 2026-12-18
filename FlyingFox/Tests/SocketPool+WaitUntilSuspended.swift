@@ -38,11 +38,7 @@ protocol SuspensionInspectable: AsyncSocketPool {
     func isSuspended(_ socket: Socket) async -> Bool
 }
 
-extension SocketPool: SuspensionInspectable {
-    func isSuspended(_ socket: Socket) -> Bool {
-        !waiting.continuationIDs(for: socket.file).isEmpty
-    }
-}
+extension SocketPool: SuspensionInspectable { }
 
 extension AsyncSocketPool {
 

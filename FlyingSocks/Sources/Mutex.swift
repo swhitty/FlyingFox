@@ -48,7 +48,7 @@ package struct Mutex<Value: ~Copyable>: ~Copyable {
     }
 
     @usableFromInline
-    package borrowing func withLock<Result, E: Error>(
+    package borrowing func withLock<Result: ~Copyable, E: Error>(
         _ body: (inout sending Value) throws(E) -> sending Result
     ) throws(E) -> sending Result {
         storage.lock()
