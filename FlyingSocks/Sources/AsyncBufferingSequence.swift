@@ -97,6 +97,7 @@ private extension AsyncBufferingSequence {
             _ body: (_ bytes: inout BufferedBytes, _ isComplete: Bool) throws -> T?
         ) async throws -> T? {
             var isWaiting = false
+            var isRetrying = false
             while true {
                 let next = try buffer.withLock {
                     if isWaiting { $0.endWaiting() }
@@ -107,6 +108,12 @@ private extension AsyncBufferingSequence {
                     return result
                 case .wait:
                     isWaiting = true
+                }
+                // let other tasks run and read again, as waiting costs more than a second read
+                isRetrying.toggle()
+                if isRetrying {
+                    await Task.yield()
+                    continue
                 }
                 do {
                     try await source.waitUntilReady()
