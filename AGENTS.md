@@ -144,7 +144,9 @@ What this means in practice:
 - **`stop()`** must wake a pending or in-progress wait without closing anything. `ePoll` writes to an eventfd canary.
 - **`close()`** releases the descriptors, once no wait can still be using them.
 - **Never close a descriptor that another thread may be about to use.** The kernel reuses descriptor numbers at once, so a stale `kevent` or `epoll_wait` call would then act on another queue or socket. This has caused hangs before.
-- **A socket closed while registered leaves kqueue or epoll silently, without an event.** `AsyncSocket.close()` removes the socket from the pool, which wakes anything suspended on it, before it closes the descriptor.
+- **A socket closed while registered leaves kqueue or epoll silently, without an event.** `AsyncSocket.close()` calls the pool's `closeSocket(_:)`, which wakes anything suspended on the socket before it closes the descriptor.
+- **To stop a task that is using a socket, call the pool's `removeSocket(_:)` and let that task close the socket.** The task's wait fails with `SocketError.disconnected`, now or when it next waits. `HTTPServer.stop()` does this for the listening socket.
+- **Close a socket that was removed from a pool with `AsyncSocket.close()` or `closeSocket(_:)`**, not `Socket.close()`. The pool refuses waits for a removed descriptor until one of them closes it, or the pool is prepared again.
 
 ## Conventions
 

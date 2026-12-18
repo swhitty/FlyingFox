@@ -210,6 +210,91 @@ actor HTTPServerTests {
     }
 
     @Test
+    func stop_LeavesListeningSocketOpen_WhileTheListenerIsUsingIt() async throws {
+        // The listener is between accept() and waiting for the next connection when the server
+        // stops. A descriptor closed now could be reused before the listener calls accept() again.
+        let pool = ListenerHoldingPool()
+        let server = HTTPServer(address: .loopback(port: 0), pool: pool, logger: .disabled)
+        let task = try await startServer(server)
+        let address = try #require(await server.listeningAddress)
+        for await _ in pool.listenerHeld { break }
+
+        await server.stop()
+
+        #expect(pool.listenerAddressWhenReleased == address)
+        await #expect(throws: SocketError.disconnected) {
+            try await task.value
+        }
+    }
+
+    @Test
+    func stop_ReturnsBeforeTimeout_WhenTheListenerIsNotWaiting() async throws {
+        // the listener is between accept() and waiting, with nothing in the pool to wake
+        let pool = ListenerHoldingPool()
+        let server = HTTPServer(address: .loopback(port: 0), pool: pool, logger: .disabled)
+        let task = try await startServer(server)
+        for await _ in pool.listenerHeld { break }
+
+        let start = Date()
+        await server.stop(timeout: 60)
+        #expect(Date().timeIntervalSince(start) < 30)
+
+        await #expect(throws: SocketError.disconnected) {
+            try await task.value
+        }
+    }
+
+    @Test
+    func stop_StopsAccepting_WhenConnectionsAreWaiting() async throws {
+        // Connections that arrive before the listener next waits are ready for accept(). The
+        // one accepted as the server stops is handled, and no more are accepted.
+        let pool = ListenerHoldingPool()
+        let server = try HTTPServer(address: .inet(ip4: "127.0.0.1", port: 0), timeout: 60, pool: pool, logger: .disabled)
+        await server.appendRoute("*") { _ in .make(statusCode: .accepted) }
+        let task = try await startServer(server)
+        let port = try await server.waitForListeningPort()
+        for await _ in pool.listenerHeld { break }
+        let socket1 = try await AsyncSocket.connected(to: .inet(ip4: "127.0.0.1", port: port))
+        let socket2 = try await AsyncSocket.connected(to: .inet(ip4: "127.0.0.1", port: port))
+        try await socket1.writeRequest(.make(headers: [.connection: "close"]))
+        try await socket2.writeRequest(.make(headers: [.connection: "close"]))
+
+        let start = Date()
+        await server.stop(timeout: 60)
+        #expect(Date().timeIntervalSince(start) < 30)
+
+        #expect(try await socket1.readResponse().statusCode == .accepted)
+        await #expect(throws: (any Error).self) {
+            try await socket2.readResponse()
+        }
+        await #expect(throws: SocketError.disconnected) {
+            try await task.value
+        }
+        try? await socket1.close()
+        try? await socket2.close()
+    }
+
+    @Test
+    func stop_ClosesListeningSocket() async throws {
+        let tempFile = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString.prefix(8)).sock")
+        let address = sockaddr_un.unix(path: tempFile.path)
+        try? Socket.unlink(address)
+        defer { try? Socket.unlink(address) }
+        let server = HTTPServer.make(address: address)
+        try await startServer(server)
+
+        await server.stop()
+
+        // An open listening socket would still queue the connection. A process forked by an
+        // exit test can hold a copy of the socket open for a moment.
+        try await waitUntil {
+            guard let socket = try? await AsyncSocket.connected(to: address) else { return true }
+            try? await socket.close()
+            return false
+        }
+    }
+
+    @Test
     func taskCanBeCancelled_AfterServerIsStopped() async throws {
         let server = HTTPServer.make()
         let task = try await startServer(server)
@@ -1057,6 +1142,68 @@ private final class PrepareCountingPool: AsyncSocketPool {
 
     func suspendSocket(_ socket: Socket, untilReadyFor events: Socket.Events) async throws {
         throw SocketError.disconnected
+    }
+}
+
+/// Holds the first suspension, which is the listener waiting to accept, until the socket is
+/// removed from the pool or the listener's task is cancelled. Then it records the address of
+/// the socket, or `nil` once the socket is closed, and returns as if a connection was ready.
+private final class ListenerHoldingPool: AsyncSocketPool {
+    private let pool: any AsyncSocketPool = HTTPServer.defaultPool()
+    private let state = Mutex(State())
+    private let held: AsyncStream<Void>.Continuation
+    private let released: AsyncStream<Void>
+    private let release: AsyncStream<Void>.Continuation
+
+    /// Yields once the listener is held.
+    let listenerHeld: AsyncStream<Void>
+
+    private struct State {
+        var isListenerHeld = false
+        var address: Socket.Address?
+    }
+
+    init() {
+        (listenerHeld, held) = AsyncStream.makeStream()
+        (released, release) = AsyncStream.makeStream()
+    }
+
+    var listenerAddressWhenReleased: Socket.Address? {
+        state.withLock { $0.address }
+    }
+
+    func prepare() async throws {
+        try await pool.prepare()
+    }
+
+    func run() async throws {
+        try await pool.run()
+    }
+
+    func suspendSocket(_ socket: Socket, untilReadyFor events: Socket.Events) async throws {
+        let isListener = state.withLock {
+            let isFirst = !$0.isListenerHeld
+            $0.isListenerHeld = true
+            return isFirst
+        }
+        if isListener {
+            held.yield()
+            // ends when the socket is removed, or the task is cancelled
+            for await _ in released { break }
+            let address = try? socket.sockname()
+            state.withLock { $0.address = address }
+            return
+        }
+        try await pool.suspendSocket(socket, untilReadyFor: events)
+    }
+
+    func removeSocket(_ socket: Socket) async {
+        await pool.removeSocket(socket)
+        release.yield()
+    }
+
+    func closeSocket(_ socket: Socket) async throws {
+        try await pool.closeSocket(socket)
     }
 }
 

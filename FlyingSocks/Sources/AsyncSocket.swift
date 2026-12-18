@@ -50,14 +50,25 @@ public protocol AsyncSocketPool: Sendable {
     func suspendSocket(_ socket: Socket, untilReadyFor events: Socket.Events) async throws
 
     /// Removes a socket from the pool, resuming every task suspended waiting for it with
-    /// `SocketError.disconnected`. Called before a socket is closed: kqueue and epoll silently
-    /// drop a closed descriptor, so a task suspended on it would otherwise never resume.
-    /// - Parameter socket: Socket that is about to be closed
+    /// `SocketError.disconnected`. A later wait for the socket fails the same way, until
+    /// `closeSocket(_:)` closes it, so a task that was about to wait isn't left waiting.
+    /// Called to stop the task that uses a socket, which then closes it.
+    /// - Parameter socket: Socket that is open, and is about to be closed
     func removeSocket(_ socket: Socket) async
+
+    /// Removes a socket from the pool, as `removeSocket(_:)`, then closes it. kqueue and epoll
+    /// silently drop a closed descriptor, so a task suspended on it would otherwise never resume.
+    /// - Parameter socket: Socket to close
+    func closeSocket(_ socket: Socket) async throws
 }
 
 public extension AsyncSocketPool {
     func removeSocket(_ socket: Socket) async { }
+
+    func closeSocket(_ socket: Socket) async throws {
+        await removeSocket(socket)
+        try socket.close()
+    }
 }
 
 public extension AsyncSocketPool where Self == SocketPool<Poll> {
@@ -299,9 +310,8 @@ public struct AsyncSocket: Sendable {
 
     /// Closes the socket, resuming any tasks suspended waiting for it with `SocketError.disconnected`.
     public func close() async throws {
-        // a closed descriptor silently leaves kqueue/epoll, so the pool must wake tasks suspended on it first
-        await pool.removeSocket(socket)
-        try socket.close()
+        // a closed descriptor silently leaves kqueue/epoll, so the pool wakes tasks suspended on it first
+        try await pool.closeSocket(socket)
     }
 
     /// Closes the socket without resuming tasks suspended waiting for it.
