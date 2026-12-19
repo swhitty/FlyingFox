@@ -117,9 +117,15 @@ extension Array where Element == HTTPRoute.Parameter {
 
     func extractValues(from request: HTTPRequest) -> [HTTPRequest.RouteParameter] {
         guard !isEmpty else { return [] }
-        let pathComponents = request.path
-            .split(separator: "/", omittingEmptySubsequences: true)
+        return extractValues(
+            from: request,
+            nodes: request.path.split(separator: "/", omittingEmptySubsequences: true)
+        )
+    }
 
+    /// - Parameter nodes: the components of the request's path.
+    func extractValues(from request: HTTPRequest, nodes pathComponents: [Substring]) -> [HTTPRequest.RouteParameter] {
+        guard !isEmpty else { return [] }
         return self
             .compactMap {
                 switch $0 {

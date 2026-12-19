@@ -187,9 +187,12 @@ public extension HTTPRoute {
     }
 
     static func ~= (route: HTTPRoute, request: HTTPRequest) async -> Bool {
-        let nodes = request.path.split(separator: "/", omittingEmptySubsequences: true)
-        guard route.patternMatch(request: request, nodes: nodes) else { return false }
-        return await route.patternMatch(body: request.bodySequence)
+        await HTTPRouteMatcher(request).matches(route)
+    }
+
+    /// Matches the route without splitting the request's path again.
+    static func ~= (route: HTTPRoute, matcher: HTTPRouteMatcher) async -> Bool {
+        await matcher.matches(route)
     }
 }
 

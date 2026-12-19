@@ -320,6 +320,16 @@ let route = HTTPRoute(
 {"side": "chips", "food": "fish"}
 ```
 
+`route ~= request` splits the request's path each time. To match one request against many routes, split it once with `HTTPRouteMatcher`:
+
+```swift
+let route = HTTPRoute("GET /account/:id")
+let matcher = HTTPRouteMatcher(request)
+if await matcher.matches(route) {
+  let id = matcher.parameters(of: route)["id"]
+}
+```
+
 ## Route Parameters
 
 Routes can include named parameters within a path or query item using the `:` prefix. Any string supplied to this parameter will match the route, handlers can access the value of the string using `request.routeParameters`.
