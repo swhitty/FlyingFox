@@ -79,8 +79,8 @@ public struct RoutedHTTPHandler: HTTPHandler, Sendable {
     }
 
     public func handleRequest(_ request: HTTPRequest) async throws -> HTTPResponse {
-        let nodes = request.path.split(separator: "/", omittingEmptySubsequences: true)
-        for entry in entries where entry.route.patternMatch(request: request, nodes: nodes) {
+        let matcher = HTTPRouteMatcher(request)
+        for entry in entries where entry.route.patternMatch(request: request, nodes: matcher.nodes) {
             guard await entry.route.patternMatch(body: request.bodySequence) else { continue }
             do {
                 return try await Self.withMatchedParameters(entry.parameters) {
@@ -165,9 +165,20 @@ public extension RoutedHTTPHandler {
         to route: HTTPRoute,
         handler: (HTTPRequest) async throws -> HTTPResponse
     ) async throws -> HTTPResponse? {
-        if await route ~= request {
+        try await handleMatchedRequest(HTTPRouteMatcher(request), to: route, handler: handler)
+    }
+
+    /// Handles the matcher's request when the route matches it, with the route's
+    /// parameters available from `HTTPRequest.routeParameters`.
+    /// - Returns: the handler's response, or `nil` when the route doesn't match.
+    static func handleMatchedRequest(
+        _ matcher: HTTPRouteMatcher,
+        to route: HTTPRoute,
+        handler: (HTTPRequest) async throws -> HTTPResponse
+    ) async throws -> HTTPResponse? {
+        if await matcher.matches(route) {
             return try await withMatchedParameters(route.parameters) {
-                return try await handler(request)
+                return try await handler(matcher.request)
             }
         }
         return nil
