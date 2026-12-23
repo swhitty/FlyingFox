@@ -57,14 +57,8 @@ public enum HTTPCacheControl {
 
     static func getExpiresValue(for filePath: URL) -> String? {
         do {
-            let path = {
-                if #available(macOS 13.0, iOS 16.0, tvOS 16.0, watchOS 9.0, *) {
-                    return filePath.path()
-                } else {
-                    return filePath.path
-                }
-            }()
-            let attributes = try FileManager.default.attributesOfItem(atPath: path)
+            // not `path()`, which is percent encoded
+            let attributes = try FileManager.default.attributesOfItem(atPath: filePath.path)
             if let modificationDate = attributes[FileAttributeKey.modificationDate] as? Date ?? attributes[FileAttributeKey.creationDate] as? Date {
                 return HTTPDate.string(from: modificationDate)
             }
@@ -78,14 +72,7 @@ public enum HTTPCacheControl {
     // and Apache HTTPD's default `FileETag MTime Size`. Cheap to compute and
     // does not require reading file contents.
     static func getETagValue(for filePath: URL) -> String? {
-        let path = {
-            if #available(macOS 13.0, iOS 16.0, tvOS 16.0, watchOS 9.0, *) {
-                return filePath.path()
-            } else {
-                return filePath.path
-            }
-        }()
-        guard let attributes = try? FileManager.default.attributesOfItem(atPath: path),
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: filePath.path),
               let modificationDate = attributes[.modificationDate] as? Date,
               let size = attributes[.size] as? UInt64 else {
             return nil
