@@ -95,12 +95,22 @@ struct HTTPCacheControlTests {
         #expect(etagA == etagB)
     }
 
+    @Test(arguments: ["fish chips", "50%", "caf\u{e9}", "a#b"])
+    func values_areReturned_whenFileNameNeedsPercentEncoding(name: String) throws {
+        let url = try Self.makeTempFile(name: name, contents: Data("hello".utf8))
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        #expect(HTTPCacheControl.getETagValue(for: url) != nil)
+        #expect(HTTPCacheControl.getExpiresValue(for: url) != nil)
+    }
+
     private static func makeTempFile(
+        name: String = "",
         contents: Data,
         modificationDate: Date? = nil
     ) throws -> URL {
         let url = URL(fileURLWithPath: NSTemporaryDirectory())
-            .appendingPathComponent("flyingfox-etag-\(UUID().uuidString)")
+            .appendingPathComponent("flyingfox-etag-\(UUID().uuidString)\(name)")
         try contents.write(to: url)
         if let modificationDate {
             try FileManager.default.setAttributes(
