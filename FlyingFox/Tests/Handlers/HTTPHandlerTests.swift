@@ -222,6 +222,30 @@ struct HTTPHandlerTests {
     }
 
     @Test
+    func fileHandler_ClampsOpenEndedRange() {
+        #expect(
+            FileHTTPHandler.makePartialRange(for: [.range: "bytes=5-"], fileSize: 20_000_000) == 5...10_000_004
+        )
+        #expect(
+            FileHTTPHandler.makePartialRange(for: [.range: "bytes=10000000-"], fileSize: 20_000_000) == 10_000_000...19_999_999
+        )
+        #expect(
+            FileHTTPHandler.makePartialRange(for: [.range: "bytes=10-"], fileSize: 10) == nil
+        )
+    }
+
+    @Test
+    func fileHandler_DoesNotOverflow_WhenOpenEndedRangeStartIsHuge() {
+        #expect(
+            FileHTTPHandler.makePartialRange(for: [.range: "bytes=\(Int.max)-"], fileSize: 10) == nil
+        )
+        // too large for an Int, so scanned as Int.max
+        #expect(
+            FileHTTPHandler.makePartialRange(for: [.range: "bytes=99999999999999999999-"], fileSize: 10) == nil
+        )
+    }
+
+    @Test
     func fileHandler_ReturnsHeaders_WhenMethodIsHEAD() async throws {
         let handler = FileHTTPHandler(named: "Stubs/fish.json", in: .module)
 
