@@ -136,20 +136,12 @@ public struct FileHTTPHandler: HTTPHandler {
                 .date: HTTPDate.string(from: Date())
             ]
             
-            if let expiresValue = HTTPCacheControl.getExpiresValue(for: path) {
-                headers[.lastModified] = expiresValue
-                if let ifModifiedSince = request.headers[.ifModifiedSince], expiresValue == ifModifiedSince {
-                    return HTTPResponse(statusCode: .notModified,
-                                        headers: headers)
-                }
-            }
+            headers[.lastModified] = HTTPCacheControl.getExpiresValue(for: path)
+            headers[.eTag] = HTTPCacheControl.getETagValue(for: path)
 
-            if let eTagValue = HTTPCacheControl.getETagValue(for: path) {
-                headers[.eTag] = eTagValue
-                if let ifNoneMatch = request.headers[.ifNoneMatch], eTagValue == ifNoneMatch {
-                    return HTTPResponse(statusCode: .notModified,
-                                        headers: headers)
-                }
+            if HTTPCacheControl.isNotModified(request, eTag: headers[.eTag], lastModified: headers[.lastModified]) {
+                return HTTPResponse(statusCode: .notModified,
+                                    headers: headers)
             }
 
             let fileSize = try AsyncBufferedFileSequence.fileSize(at: path)

@@ -104,6 +104,56 @@ struct HTTPCacheControlTests {
         #expect(HTTPCacheControl.getExpiresValue(for: url) != nil)
     }
 
+    // The file changed but kept its modification date, so only the ETag shows it.
+    @Test
+    func ifModifiedSince_isIgnored_whenIfNoneMatchIsPresent() async throws {
+        let mtime = Date(timeIntervalSince1970: 1_700_000_000)
+        let url = try Self.makeTempFile(contents: Data("hello".utf8), modificationDate: mtime)
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        for handler in Self.makeHandlers(for: url) {
+            let response = try await handler.handleRequest(.make(
+                path: url.lastPathComponent,
+                headers: [
+                    .ifNoneMatch: "\"6553f100-3\"",
+                    .ifModifiedSince: HTTPDate.string(from: mtime)
+                ]
+            ))
+            #expect(response.statusCode == .ok)
+        }
+    }
+
+    @Test(arguments: [
+        ("\"6553f100-5\"", 304),
+        ("W/\"6553f100-5\"", 304),
+        ("\"6553f100-3\", \"6553f100-5\"", 304),
+        ("\"6553f100-3\",W/\"6553f100-5\"", 304),
+        ("*", 304),
+        ("\"6553f100-3\"", 200),
+        ("\"6553f100-3\", W/\"6553f100-4\"", 200)
+    ])
+    func ifNoneMatch_acceptsListsWeakTagsAndWildcard(value: String, statusCode: Int) async throws {
+        let mtime = Date(timeIntervalSince1970: 1_700_000_000)
+        let url = try Self.makeTempFile(contents: Data("hello".utf8), modificationDate: mtime)
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        for handler in Self.makeHandlers(for: url) {
+            let response = try await handler.handleRequest(.make(
+                path: url.lastPathComponent,
+                headers: HTTPHeaders([.ifNoneMatch: value])
+            ))
+            #expect(response.statusCode.code == statusCode)
+            #expect(response.headers[.eTag] == "\"6553f100-5\"")
+        }
+    }
+
+    private static func makeHandlers(for url: URL) -> [any HTTPHandler] {
+        [
+            FileHTTPHandler(path: url, contentType: "text/plain"),
+            DirectoryHTTPHandler(root: url.deletingLastPathComponent(), serverPath: "")
+        ]
+    }
+
     private static func makeTempFile(
         name: String = "",
         contents: Data,

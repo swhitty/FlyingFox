@@ -80,6 +80,22 @@ public enum HTTPCacheControl {
         let mtime = Int64(modificationDate.timeIntervalSince1970)
         return String(format: "\"%llx-%llx\"", mtime, size)
     }
+
+    static func isNotModified(_ request: HTTPRequest, eTag: String?, lastModified: String?) -> Bool {
+        // If-Modified-Since is ignored when If-None-Match is present (RFC 9110 §13.1.3)
+        guard let ifNoneMatch = request.headers[.ifNoneMatch] else {
+            guard let lastModified else { return false }
+            return request.headers[.ifModifiedSince] == lastModified
+        }
+        guard let eTag else { return false }
+
+        // "*" or a list of tags, compared ignoring any weak prefix (RFC 9110 §13.1.2).
+        // Splitting on "," is safe because tags made by getETagValue never contain one.
+        return ifNoneMatch
+            .split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .contains { $0 == "*" || $0 == eTag || $0 == "W/" + eTag }
+    }
 }
 
 extension [HTTPCacheControl.ResponseDirective] {
