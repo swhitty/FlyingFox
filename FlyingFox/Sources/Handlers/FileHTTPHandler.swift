@@ -198,8 +198,9 @@ public struct FileHTTPHandler: HTTPHandler {
             return nil
         }
 
-        // if no end clamp at 10MB
-        let end = scanner.scanInt() ?? min(start + 10_000_000, fileSize) - 1
+        // if no end clamp at 10MB, comparing first because start may be as large as Int.max
+        let maxLength = 10_000_000
+        let end = scanner.scanInt() ?? (start < fileSize - maxLength ? start + maxLength : fileSize) - 1
         guard start <= end else { return nil }
         return start...end
     }
