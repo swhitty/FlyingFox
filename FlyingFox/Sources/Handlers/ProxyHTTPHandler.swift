@@ -82,7 +82,14 @@ public struct ProxyHTTPHandler: HTTPHandler, Sendable {
             throw URLError(.badURL)
         }
         if !request.query.isEmpty {
-            comps.queryItems = request.query.map { URLQueryItem(name: $0.name, value: $0.value) }
+            // URLQueryItem doesn't escape "+", which many servers decode as a space, so "%2B" must
+            // not be decoded and encoded again. Only a query that a handler changed is encoded here.
+            let target = URLComponents(string: request.target.rawValue)
+            if HTTPDecoder().makeComponents(from: target).query == request.query {
+                comps.percentEncodedQuery = target?.percentEncodedQuery
+            } else {
+                comps.queryItems = request.query.map { URLQueryItem(name: $0.name, value: $0.value) }
+            }
         }
         return comps.url!
     }
