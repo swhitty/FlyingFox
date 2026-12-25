@@ -346,6 +346,31 @@ struct HTTPHandlerTests {
         )
     }
 
+    @Test(arguments: [
+        "time=2026-12-25T09:00:00%2B01:00",
+        "q=fish+chips&qty=%31",
+        "url=http%3A%2F%2Ffish.com%2F%3Fa%3D1%26b%3D2",
+        "flag&empty="
+    ])
+    func proxyHandler_ForwardsQueryAsItWasSent(query: String) async throws {
+        let handler = ProxyHTTPHandler(base: "http://fish.com")
+
+        let request = try await handler.makeURLRequest(for: .make(target: "/chips?" + query))
+
+        #expect(request.url?.absoluteString == "http://fish.com/chips?" + query)
+    }
+
+    @Test
+    func proxyHandler_ForwardsChangedQuery() async throws {
+        let handler = ProxyHTTPHandler(base: "http://fish.com")
+        var request = HTTPRequest.make(target: "/chips?q=mushy%20peas")
+        request.query["qty"] = "2"
+
+        let url = try await handler.makeURLRequest(for: request).url
+
+        #expect(url?.absoluteString == "http://fish.com/chips?q=mushy%20peas&qty=2")
+    }
+
     @Test
     func proxyHandler_MakesRequestWithHeaders() async throws {
         let handler = ProxyHTTPHandler(base: "fish.com")
