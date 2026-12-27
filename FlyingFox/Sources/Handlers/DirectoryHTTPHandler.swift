@@ -36,27 +36,40 @@ public struct DirectoryHTTPHandler: HTTPHandler {
     private(set) var root: URL?
     let serverPath: String
     let cacheControl: [HTTPCacheControl.ResponseDirective]
+    let directoryIndex: String?
 
+    /// - Parameter directoryIndex: The name of the file, such as `"index.html"`, to serve for a request
+    ///   that resolves to a directory. A directory without that file is `HTTP 404`.
     public init(root: URL,
                 serverPath: String = "/",
-                cacheControl: [HTTPCacheControl.ResponseDirective] = [.private]) {
+                cacheControl: [HTTPCacheControl.ResponseDirective] = [.private],
+                directoryIndex: String? = nil) {
         self.root = root
         self.serverPath = serverPath
         self.cacheControl = cacheControl
+        self.directoryIndex = directoryIndex
     }
 
+    /// - Parameter directoryIndex: The name of the file, such as `"index.html"`, to serve for a request
+    ///   that resolves to a directory. A directory without that file is `HTTP 404`.
     public init(bundle: Bundle,
                 subPath: String = "",
                 serverPath: String,
-                cacheControl: [HTTPCacheControl.ResponseDirective] = [.private]) {
+                cacheControl: [HTTPCacheControl.ResponseDirective] = [.private],
+                directoryIndex: String? = nil) {
         self.root = bundle.resourceURL?.appendingPathComponent(subPath)
         self.serverPath = serverPath
         self.cacheControl = cacheControl
+        self.directoryIndex = directoryIndex
     }
 
     public func handleRequest(_ request: HTTPRequest) async throws -> HTTPResponse {
-        guard let filePath = makeFileURL(for: request.path) else {
+        guard var filePath = makeFileURL(for: request.path) else {
             return HTTPResponse(statusCode: .notFound)
+        }
+
+        if let directoryIndex, Self.isDirectory(filePath) {
+            filePath.appendPathComponent(directoryIndex)
         }
 
         do {
@@ -101,6 +114,13 @@ public struct DirectoryHTTPHandler: HTTPHandler {
         guard compsA.isEmpty || subPath.isEmpty || subPath.utf8.first == UInt8(ascii: "/") else { return nil }
         guard !Self.containsParentSegment(subPath) else { return nil }
         return root?.appendingPathComponent(subPath)
+    }
+
+    // Asks the file system, because `makeFileURL` drops the trailing slash of the request path.
+    // `fileExists` follows symbolic links, so a link to a directory is a directory.
+    static func isDirectory(_ url: URL) -> Bool {
+        var isDirectory: ObjCBool = false
+        return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) && isDirectory.boolValue
     }
 
     // A ".." segment would resolve to a file outside of root.
