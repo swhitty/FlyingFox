@@ -132,6 +132,13 @@ await server.appendRoute("GET /mock/*", to: .directory(subPath: "Stubs", serverP
 
 `DirectoryHTTPHandler` will return `HTTP 404` if a file does not exist.
 
+Give a `directoryIndex` to serve a file such as `index.html` for a request that resolves to a directory:
+
+```swift
+await server.appendRoute("GET *", to: DirectoryHTTPHandler(root: siteURL, directoryIndex: "index.html"))
+// GET /docs/  ---->  siteURL/docs/index.html
+```
+
 ### ProxyHTTPHandler
 
 Requests can be proxied via a base URL:

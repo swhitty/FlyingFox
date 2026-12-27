@@ -165,6 +165,99 @@ struct DirectoryHTTPHandlerTests {
     }
 
     @Test
+    func directoryHandler_ServesDirectoryIndex_forDirectory() async throws {
+        let handler = DirectoryHTTPHandler(bundle: .module, subPath: "Stubs/site", serverPath: "server/path", directoryIndex: "index.html")
+
+        let response = try await handler.handleRequest(.make(path: "server/path/docs/"))
+        #expect(response.statusCode == .ok)
+        #expect(response.headers[.contentType] == "text/html")
+        #expect(try await response.bodyString == "<h1>docs</h1>")
+    }
+
+    @Test
+    func directoryHandler_ServesDirectoryIndex_forRoot() async throws {
+        let handler = DirectoryHTTPHandler(bundle: .module, subPath: "Stubs/site", serverPath: "server/path", directoryIndex: "index.html")
+
+        let response = try await handler.handleRequest(.make(path: "server/path/"))
+        #expect(response.statusCode == .ok)
+        #expect(try await response.bodyString == "<h1>home</h1>")
+
+        let withoutSlash = try await handler.handleRequest(.make(path: "server/path"))
+        #expect(withoutSlash.statusCode == .ok)
+        #expect(try await withoutSlash.bodyString == "<h1>home</h1>")
+    }
+
+    @Test
+    func directoryHandler_ServesDirectoryIndex_forRoot_withoutServerPath() async throws {
+        let root = try #require(Bundle.module.url(forResource: "Stubs/site", withExtension: nil))
+        let handler = DirectoryHTTPHandler(root: root, directoryIndex: "index.html")
+
+        let response = try await handler.handleRequest(.make(path: "/"))
+        #expect(response.statusCode == .ok)
+        #expect(try await response.bodyString == "<h1>home</h1>")
+    }
+
+    @Test
+    func directoryHandler_ServesDirectoryIndex_forDirectoryWithoutTrailingSlash() async throws {
+        let handler = DirectoryHTTPHandler(bundle: .module, subPath: "Stubs/site", serverPath: "server/path", directoryIndex: "index.html")
+
+        let response = try await handler.handleRequest(.make(path: "server/path/docs"))
+        #expect(response.statusCode == .ok)
+        #expect(try await response.bodyString == "<h1>docs</h1>")
+    }
+
+    @Test
+    func directoryHandler_ServesDirectoryIndex_withCacheHeaders() async throws {
+        let handler = DirectoryHTTPHandler(bundle: .module, subPath: "Stubs/site", serverPath: "server/path", directoryIndex: "index.html")
+
+        let initial = try await handler.handleRequest(.make(path: "server/path/docs/"))
+        #expect(try await initial.bodyString == "<h1>docs</h1>")
+        let eTag = try #require(initial.headers[.eTag])
+        #expect(initial.headers[.lastModified]?.isEmpty == false)
+
+        let response = try await handler.handleRequest(.make(
+            path: "server/path/docs/",
+            headers: [.ifNoneMatch: eTag]
+        ))
+        #expect(response.statusCode == .notModified)
+    }
+
+    @Test
+    func directoryHandler_Returns404ForDirectory_withoutIndexFile() async throws {
+        let handler = DirectoryHTTPHandler(bundle: .module, subPath: "Stubs", serverPath: "server/path", directoryIndex: "index.html")
+
+        // Stubs/subdir exists, but has no index.html
+        let response = try await handler.handleRequest(.make(path: "server/path/subdir/"))
+        #expect(response.statusCode == .notFound)
+    }
+
+    @Test
+    func directoryHandler_StillServesFiles_withDirectoryIndex() async throws {
+        let handler = DirectoryHTTPHandler(bundle: .module, subPath: "Stubs", serverPath: "server/path", directoryIndex: "index.html")
+
+        let file = try await handler.handleRequest(.make(path: "server/path/subdir/vinegar.json"))
+        #expect(file.statusCode == .ok)
+        #expect(try await file.bodyString == #"{"type": "malt"}"#)
+
+        let index = try await handler.handleRequest(.make(path: "server/path/site/docs/index.html"))
+        #expect(index.statusCode == .ok)
+        #expect(try await index.bodyString == "<h1>docs</h1>")
+
+        let missing = try await handler.handleRequest(.make(path: "server/path/site/docs/missing.html"))
+        #expect(missing.statusCode == .notFound)
+    }
+
+    @Test
+    func directoryHandler_Returns404WhenPathLeavesRoot_withDirectoryIndex() async throws {
+        let root = try #require(Bundle.module.url(forResource: "Stubs/site/docs", withExtension: nil))
+        let handler = DirectoryHTTPHandler(root: root, serverPath: "server/path", directoryIndex: "index.html")
+
+        // Stubs/site/index.html exists, but is outside of Stubs/site/docs
+        let response = try await handler.handleRequest(.make(path: "server/path/../"))
+        #expect(response.statusCode == .notFound)
+    }
+
+    @Test
     func fileURL_isRelative_toServerPath() {
         let handler = DirectoryHTTPHandler(root: URL(fileURLWithPath: "/temp"),
                                            serverPath: "/sub/folder")
