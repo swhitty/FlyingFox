@@ -85,7 +85,7 @@ struct HTTPDecoder {
         return HTTPResponse(
             version: version,
             statusCode: statusCode,
-            headers: HTTPHeaders(headers),
+            headers: headers,
             body: try await body.get()
         )
     }
@@ -165,12 +165,23 @@ struct HTTPDecoder {
         return Error("Invalid Header: invalid name")
     }
 
-    func readHeaders(from bytes: some AsyncBufferedSequence<UInt8>) async throws -> [HTTPHeader : String] {
+    func readHeaders(from bytes: some AsyncBufferedSequence<UInt8>) async throws -> HTTPHeaders {
         try await bytes
             .lines
             .prefix { $0 != "\r" && $0 != "" }
             .map { try Self.readHeader(from: Array($0.utf8)[...]) }
-            .reduce(into: [HTTPHeader: String]()) { $0[$1.header] = $1.value }
+            .reduce(into: HTTPHeaders()) { try Self.addValue($1.value, for: $1.header, to: &$0) }
+    }
+
+    private static func addValue(_ value: String, for header: HTTPHeader, to headers: inout HTTPHeaders) throws {
+        // RFC 9112 §6.3 #5 — a repeated Content-Length is only valid when every value is the same.
+        if header == .contentLength, let length = headers[.contentLength] {
+            guard value == length else {
+                throw Error("Conflicting Content-Length: \(length), \(value)")
+            }
+            return
+        }
+        headers.addValue(value, for: header)
     }
 
     /// A request's first line and its headers.

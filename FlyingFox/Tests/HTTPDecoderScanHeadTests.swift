@@ -149,7 +149,11 @@ private extension HTTPDecoder {
     // Reads the status line and headers one line at a time, as a reference for `decodeRequest`.
     func decodeRequestByLines(from bytes: some AsyncBufferedSequence<UInt8>) async throws -> HTTPRequest {
         let status = try await bytes.collectStrings(separatedBy: "\n").takeNext()
-        let headers = try await readHeaders(from: bytes)
+        let headers = try await bytes
+            .collectStrings(separatedBy: "\n")
+            .prefix { $0 != "\r" && $0 != "" }
+            .map { try Self.readHeader(from: Array($0.utf8)[...]) }
+            .reduce(into: [HTTPHeader: String]()) { $0[$1.header] = $1.value }
         let comps = status
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .split(separator: " ", maxSplits: 2, omittingEmptySubsequences: true)

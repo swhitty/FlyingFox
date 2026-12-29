@@ -142,6 +142,25 @@ struct HTTPDecoderTests {
     }
 
     @Test
+    func repeatedResponseHeaders_KeepEveryValue_InOrder() async throws {
+        let response = try await HTTPDecoder.make().decodeResponseFromString(
+            """
+            HTTP/1.1 200 OK\r
+            Set-Cookie: a=1\r
+            Content-Length: 5\r
+            set-cookie: b=2; Expires=Wed, 21 Oct 2026 07:28:00 GMT\r
+            \r
+            Hello
+            """
+        )
+
+        #expect(
+            response.headers.values(for: .setCookie) == ["a=1", "b=2; Expires=Wed, 21 Oct 2026 07:28:00 GMT"]
+        )
+        #expect(try await response.bodyString == "Hello")
+    }
+
+    @Test
     func body_IsNotParsed_WhenContentLength_IsNotProvided() async throws {
         let request = try await HTTPDecoder.make().decodeRequestFromString(
             """
@@ -484,6 +503,24 @@ struct HTTPDecoderTests {
                 """
             )
         }
+    }
+
+    // RFC 9112 §6.3 #5 — Content-Length values that differ are an unrecoverable framing error.
+    @Test(arguments: [("5", "2"), ("2", "5"), ("5", "abc"), ("abc", "5"), ("5", "")])
+    func differentResponseContentLengths_ThrowError(first: String, second: String) async {
+        let head = "Content-Length: \(first)\r\ncontent-length: \(second)\r\n\r\nHello"
+        await #expect(throws: HTTPDecoder.Error.self) {
+            try await HTTPDecoder.make().decodeResponseFromString("HTTP/1.1 200 OK\r\n" + head)
+        }
+    }
+
+    // RFC 9110 §8.6 — a Content-Length repeated with the same value is replaced with a single one.
+    @Test
+    func sameResponseContentLengths_AreReadAsOne() async throws {
+        let head = "Content-Length: 5\r\nContent-Length: 5\r\n\r\nHello"
+        let response = try await HTTPDecoder.make().decodeResponseFromString("HTTP/1.1 200 OK\r\n" + head)
+        #expect(response.headers.values(for: .contentLength) == ["5"])
+        #expect(try await response.bodyString == "Hello")
     }
 
     // RFC 9112 §7.1 — `chunk-ext` (preceded by `;`) is permitted on the chunk-size line.

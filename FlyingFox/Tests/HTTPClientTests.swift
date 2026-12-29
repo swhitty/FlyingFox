@@ -74,6 +74,28 @@ struct HTTPClientTests {
         #expect(addresses.copy().local == .ip4("127.0.0.1", port: port))
     }
 
+    @Test
+    func client_receives_every_cookie() async throws {
+        // given
+        let server = HTTPServer(address: .inet(port: 0))
+        await server.appendRoute("/cookies") { _ in
+            var headers = HTTPHeaders()
+            headers.addValue("fish=cod", for: .setCookie)
+            headers.addValue("chips=yes", for: .setCookie)
+            return HTTPResponse(statusCode: .ok, headers: headers)
+        }
+        let task = Task { try await server.run() }
+        defer { task.cancel() }
+        var client = HTTPClient()
+
+        // when
+        let port = try await server.waitForListeningPort()
+        let response = try await client.sendHTTPRequest(.make(path: "/cookies"), to: .inet(ip4: "127.0.0.1", port: port))
+
+        // then
+        #expect(response.headers.values(for: .setCookie) == ["fish=cod", "chips=yes"])
+    }
+
     #if !canImport(WinSDK)
     // An unbound Unix domain socket has an unnamed local address on Darwin and Linux;
     // Winsock isn't known to report one.
