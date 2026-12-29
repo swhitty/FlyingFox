@@ -64,16 +64,17 @@ struct HTTPDecoder {
     }
 
     func decodeResponse(from bytes: some AsyncBufferedSequence<UInt8>) async throws -> HTTPResponse {
+        // RFC 9112 §4 — `status-line = HTTP-version SP status-code SP [ reason-phrase ]`
         let comps = try await bytes.lines.takeNext()
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .split(separator: " ", maxSplits: 2, omittingEmptySubsequences: true)
-        guard comps.count == 3,
+        guard comps.count >= 2,
               let code = Int(comps[1]) else {
             throw Error("Invalid Status Line")
         }
 
         let version = HTTPVersion(String(comps[0]))
-        let statusCode = HTTPStatusCode(code, phrase: String(comps[2]))
+        let statusCode = HTTPStatusCode(code, phrase: comps.count > 2 ? String(comps[2]) : "")
 
         let headers = try await readHeaders(from: bytes)
         let body = try await readBody(

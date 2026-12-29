@@ -263,6 +263,16 @@ struct HTTPDecoderTests {
     }
 
     @Test
+    func responseStatusLine_IsParsed_WhenReasonPhrase_IsEmpty() async throws {
+        let response = try await HTTPDecoder.make().decodeResponseFromString(
+            "HTTP/1.1 202 \r\nContent-Length: 5\r\n\r\nHello"
+        )
+
+        #expect(response.statusCode == HTTPStatusCode(202, phrase: ""))
+        #expect(try await response.bodyString == "Hello")
+    }
+
+    @Test
     func responseBody_IsNotParsed_WhenContentLength_IsNotProvided() async throws {
         let response = try await HTTPDecoder.make().decodeResponseFromString(
             """
