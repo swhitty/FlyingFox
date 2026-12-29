@@ -73,7 +73,7 @@ struct HTTPConnection: Sendable {
         requests.complete()
     }
 
-    func sendResponse(_ response: HTTPResponse) async throws {
+    func sendResponse(_ response: HTTPResponse, for method: HTTPMethod = .GET) async throws {
         var response = response
         // RFC 9110 §6.6.1: an origin server with a clock MUST send Date on
         // 2xx/3xx/4xx responses and MAY on 1xx/5xx; handler-supplied values win.
@@ -82,6 +82,10 @@ struct HTTPConnection: Sendable {
         }
         switch response.payload {
         case .httpBody(let sequence):
+            if method == .HEAD {
+                // RFC 9110 §9.3.2: the headers are those of the response to GET, but its body MUST NOT be sent
+                return try await sendHead(of: response)
+            }
             if let body = sequence.storage.data, body.count <= Self.maxBodySizeSentWithHead {
                 // a small body shares the write, and so the packet, of its head
                 return try await sendHead(of: response, followedBy: body)

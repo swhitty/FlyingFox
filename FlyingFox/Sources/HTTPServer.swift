@@ -318,7 +318,7 @@ public final actor HTTPServer {
                 logger.logRequest(request, on: connection)
                 let response = await handleRequest(request)
                 try await request.bodySequence.flushIfNeeded()
-                try await connection.sendResponse(response)
+                try await connection.sendResponse(response, for: request.method)
             }
         } catch {
             // TODO: send `400 Bad Request` on `HTTPDecoder.Error` before closing.

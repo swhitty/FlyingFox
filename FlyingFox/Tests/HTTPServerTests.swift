@@ -424,6 +424,33 @@ actor HTTPServerTests {
         )
     }
 
+    // RFC 9110 §9.3.2 — the response to HEAD has the header fields of the response to GET, and no content.
+    @Test(arguments: [
+        ("/small", "Content-Length: 5", "Hello"),
+        ("/large", "Content-Length: 5000", String(repeating: "A", count: 5000)),
+        ("/chunked", "Transfer-Encoding: chunked", "05\r\nHello\r\n0\r\n\r\n")
+    ])
+    func headRequest_ReturnsHeadersOfGetRequest_WithoutBody(path: String, header: String, body: String) async throws {
+        let server = HTTPServer.make()
+        let headers: HTTPHeaders = [.date: "Sun, 06 Nov 1994 08:49:37 GMT"]
+        await server.appendRoute("/small") { _ in .make(headers: headers, body: Data("Hello".utf8)) }
+        await server.appendRoute("/large") { _ in .make(headers: headers, body: Data(repeating: .ascii("A"), count: 5000)) }
+        await server.appendRoute("/chunked") { _ in .makeChunked(headers: headers, body: Data("Hello".utf8)) }
+        let port = try await startServerWithPort(server)
+        let socket = try await AsyncSocket.connected(to: .inet(ip4: "127.0.0.1", port: port))
+
+        try await socket.writeString("HEAD \(path) HTTP/1.1\r\n\r\nGET \(path) HTTP/1.1\r\nConnection: close\r\n\r\n")
+
+        let fields = [header, "Date: Sun, 06 Nov 1994 08:49:37 GMT"].sorted().joined(separator: "\r\n")
+        let head = "HTTP/1.1 200 OK\r\n\(fields)\r\n\r\n"
+        let expected = head + head + body
+        #expect(try await socket.readString(length: expected.utf8.count) == expected)
+        await #expect(throws: SocketError.disconnected) {
+            try await socket.read()
+        }
+        try? await socket.close()
+    }
+
     @Test
     func unhandledRequest_ResponseIncludesDateHeader() async throws {
         let server = HTTPServer.make()
