@@ -74,6 +74,26 @@ struct HTTPClientTests {
         #expect(addresses.copy().local == .ip4("127.0.0.1", port: port))
     }
 
+    @Test(arguments: ["/small", "/chunked"])
+    func client_receives_headResponse_withoutBody(path: String) async throws {
+        // given
+        let server = HTTPServer(address: .inet(port: 0))
+        await server.appendRoute("/small") { _ in .make(body: Data("Hello".utf8)) }
+        await server.appendRoute("/chunked") { _ in .makeChunked(body: Data("Hello".utf8)) }
+        let task = Task { try await server.run() }
+        defer { task.cancel() }
+        var client = HTTPClient()
+
+        // when
+        let port = try await server.waitForListeningPort()
+        let response = try await client.sendHTTPRequest(.make(method: .HEAD, path: path), to: .inet(ip4: "127.0.0.1", port: port))
+
+        // then
+        #expect(response.statusCode == .ok)
+        #expect(response.headers[path == "/small" ? .contentLength : .transferEncoding] == (path == "/small" ? "5" : "chunked"))
+        #expect(try await response.bodyData.isEmpty)
+    }
+
     #if !canImport(WinSDK)
     // An unbound Unix domain socket has an unnamed local address on Darwin and Linux;
     // Winsock isn't known to report one.

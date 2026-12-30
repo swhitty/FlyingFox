@@ -63,7 +63,7 @@ struct HTTPDecoder {
         )
     }
 
-    func decodeResponse(from bytes: some AsyncBufferedSequence<UInt8>) async throws -> HTTPResponse {
+    func decodeResponse(from bytes: some AsyncBufferedSequence<UInt8>, for method: HTTPMethod = .GET) async throws -> HTTPResponse {
         let comps = try await bytes.lines.takeNext()
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .split(separator: " ", maxSplits: 2, omittingEmptySubsequences: true)
@@ -76,7 +76,8 @@ struct HTTPDecoder {
         let statusCode = HTTPStatusCode(code, phrase: String(comps[2]))
 
         let headers = try await readHeaders(from: bytes)
-        let body = try await readBody(
+        // RFC 9112 §6.3 #1 — a response to HEAD ends after its headers, whatever length they give.
+        let body = method == .HEAD ? HTTPBodySequence() : try await readBody(
             from: bytes,
             contentLength: headers[.contentLength],
             transferEncoding: headers[.transferEncoding]
