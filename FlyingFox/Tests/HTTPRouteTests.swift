@@ -30,6 +30,7 @@
 //
 
 @testable import FlyingFox
+import FlyingSocks
 import Foundation
 import Testing
 
@@ -380,6 +381,24 @@ struct HTTPRouteTests {
                                               path: "/mock",
                                               headers: [.contentEncoding: "xml"]))
         )
+    }
+
+    @Test
+    func headerList_MatchesRoute_WhenDecoded() async throws {
+        let request = try await HTTPDecoder().decodeRequest(from: AsyncBufferingSequence("""
+            GET /mock HTTP/1.1\r
+            Accept: text/html, application/json\r
+            Content-Type: text/html, application/json\r
+            \r
+
+            """.data(using: .utf8)!))
+
+        #expect(await HTTPRoute("/mock", headers: [HTTPHeader("Accept"): "text/html"]) ~= request)
+        #expect(await HTTPRoute("/mock", headers: [HTTPHeader("Accept"): "application/json"]) ~= request)
+        #expect(await HTTPRoute("/mock", headers: [HTTPHeader("Accept"): "text/html, application/json"]) ~= request)
+        #expect(!(await HTTPRoute("/mock", headers: [HTTPHeader("Accept"): "text/plain"]) ~= request))
+        // not a list
+        #expect(!(await HTTPRoute("/mock", headers: [.contentType: "application/json"]) ~= request))
     }
 
     @Test

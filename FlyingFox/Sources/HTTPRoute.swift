@@ -275,7 +275,12 @@ private extension HTTPRoute {
 
     func patternMatch(headers request: HTTPHeaders) -> Bool {
         return headers.allSatisfy { header, value in
-            value ~= request.values(for: header)
+            let values = request.values(for: header)
+            guard !(value ~= values) else { return true }
+            // RFC 9110 §5.6.1 — a request can send a list on one line, separated by commas
+            return HTTPHeaders.canCombineValues(for: header) && value ~= values.flatMap {
+                $0.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+            }
         }
     }
 
