@@ -74,6 +74,18 @@ struct HTTPHeadersTests {
         #expect(headers.values(for: .setCookie) == ["Fish", "Chips"])
     }
 
+    // the commas are part of the URL and the filename, so they don't separate values
+    @Test
+    func dictionaryLiteral_KeepsCommas() {
+        let headers: HTTPHeaders = [
+            .location: "https://fish.com/map?ll=51.5,-0.1",
+            .contentDisposition: #"attachment; filename="fish,chips.txt""#
+        ]
+
+        #expect(headers[.location] == "https://fish.com/map?ll=51.5,-0.1")
+        #expect(headers[.contentDisposition] == #"attachment; filename="fish,chips.txt""#)
+    }
+
     // RFC 9110 §5.1 — field names are case-insensitive
     @Test
     func names_CompareIgnoringASCIICase() {

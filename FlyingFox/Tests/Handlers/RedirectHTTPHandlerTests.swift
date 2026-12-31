@@ -48,6 +48,14 @@ struct RedirectHTTPHandlerTests {
     }
 
     @Test
+    func location_keepsCommas() async throws {
+        let handler = RedirectHTTPHandler(location: "http://www.fish.com/map/@51.5,-0.1,15z")
+
+        let response = try await handler.handleRequest(.make("/chips"))
+        #expect(response.headers[.location] == "http://www.fish.com/map/@51.5,-0.1,15z")
+    }
+
+    @Test
     func location_statuscode() async throws {
         let handler = RedirectHTTPHandler(location: "http://www.fish.com", statusCode: .temporaryRedirect)
 
