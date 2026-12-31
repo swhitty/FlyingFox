@@ -109,7 +109,8 @@ public struct HTTPHeaders: Hashable, Sendable, Sequence, ExpressibleByDictionary
 package extension HTTPHeaders {
 
     private static let singleValueHeaders: Set<HTTPHeader> = [
-        .cookie, .setCookie, .date, .eTag, .contentLength, .contentType, .authorization, .host
+        .cookie, .setCookie, .date, .eTag, .contentLength, .contentType, .contentDisposition, .authorization, .host,
+        .location
     ]
 
     static func canCombineValues(for header: HTTPHeader) -> Bool {
