@@ -31,6 +31,8 @@
 
 #if canImport(WinSDK)
 import WinSDK.WinSock2
+#elseif canImport(Darwin)
+import Darwin
 #elseif canImport(Android)
 import Android
 #elseif canImport(Glibc) || canImport(Musl) || canImport(Bionic)
@@ -108,11 +110,24 @@ public struct Poll: EventQueue {
     }
 
     public func getNotifications() throws -> [EventNotification] {
+        try getNotifications { Socket.poll($0, $1, $2) }
+    }
+
+    func getNotifications(
+        poll: (UnsafeMutablePointer<pollfd>?, UInt32, Int32) -> Int32
+    ) throws -> [EventNotification] {
         guard isOpen else { throw SocketError.makeFailed("poll.getNotifications notReady") }
         var buffer = entries.map(\.pollfd)
 
-        let status = Socket.poll(&buffer, UInt32(buffer.count), interval.milliseconds)
+        let status = poll(&buffer, UInt32(buffer.count), interval.milliseconds)
         guard status > -1 else {
+            #if !canImport(WinSDK)
+            // EINTR (signal) is not a failure: report no events so the caller
+            // polls again rather than tearing down the server. See poll(2).
+            if status == -1 && errno == EINTR {
+                return []
+            }
+            #endif
             throw SocketError.makeFailed("poll.getNotifications poll")
         }
 
