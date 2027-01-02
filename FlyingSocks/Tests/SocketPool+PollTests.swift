@@ -29,6 +29,15 @@
 //  SOFTWARE.
 //
 
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Android)
+import Android
+#elseif canImport(Musl)
+import Musl
+#elseif canImport(Glibc)
+import Glibc
+#endif
 @testable import FlyingSocks
 import Foundation
 import Testing
@@ -264,6 +273,36 @@ struct PollTests {
             try await queue.getEvents()
         }
     }
+
+    #if !canImport(WinSDK)
+    @Test
+    func getNotifications_ReturnsEmpty_WhenPollInterruptedByEINTR() throws {
+        let queue = Poll.make()
+
+        let notifications = try queue.getNotifications { _, _, _ in
+            errno = EINTR
+            return -1
+        }
+        #expect(notifications == [])
+    }
+
+    @Test
+    func getNotifications_Throws_WhenPollFailsWithOtherErrno() {
+        let queue = Poll.make()
+
+        #expect {
+            try queue.getNotifications { _, _, _ in
+                errno = EBADF
+                return -1
+            }
+        } throws: { error in
+            guard case .failed(type: "poll.getNotifications poll", errno: EBADF, message: _) = error as? SocketError else {
+                return false
+            }
+            return true
+        }
+    }
+    #endif
 }
 
 private extension Poll {
